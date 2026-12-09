@@ -2704,7 +2704,7 @@ function renderMechanicPilotBody(cfg, s) {
     // until submit.
     var usedRightBy = {};
     Object.keys(mapping).forEach(function (leftId) { usedRightBy[mapping[leftId]] = leftId; });
-    return '<div class="quiz-question">' + esc(v.prompt) + '</div>' +
+    return '<div class="gd-match-desk"><div class="gd-mode-caption">MATCHING BOARD</div><strong>' + v.left_items.filter(function(li){return mapping[li.item_id] != null;}).length + ' / ' + v.left_items.length + ' paired</strong><div class="gd-segments">' + v.left_items.map(function(li){return '<i class="'+(mapping[li.item_id] != null?'filled':'')+'"></i>';}).join('') + '</div></div><div class="quiz-question">' + esc(v.prompt) + '</div>' +
       v.left_items.map(function (li) {
         var chosen = mapping[li.item_id];
         return '<div class="match-row' + (chosen ? ' paired' : '') + '"><div class="match-left">' + esc(li.label) + '</div>' +
@@ -2736,7 +2736,7 @@ function renderMechanicPilotBody(cfg, s) {
           var atStart = i === 0, atEnd = i === s.sortOrder.length - 1;
           return '<div class="timeline-card">' +
             '<button class="btn-tiny" data-sort-up="' + i + '"' + (atStart ? ' disabled' : '') + '>&larr;</button>' +
-            '<span class="timeline-card-label">' + esc(labelFor(id)) + '</span>' +
+            '<span class="timeline-card-label"><small class="gd-order-index">' + (i+1) + '</small>' + esc(labelFor(id)) + '</span>' +
             '<button class="btn-tiny" data-sort-down="' + i + '"' + (atEnd ? ' disabled' : '') + '>&rarr;</button>' +
             '</div>';
         }).join('') + '</div>' +
@@ -2831,7 +2831,7 @@ function renderMechanicPilotBody(cfg, s) {
 function renderProgressiveClueBody(v, s) {
   var clues = v.clues || [];
   return stadiumRoundBar('WHO AM I?', (v.round_index || 0) + 1, v.round_count || 1) +
-    '<div class="whoami-clues">' + clues.map(function (cl, i) {
+    '<div class="gd-scout-heading"><span class="gd-mode-caption">PLAYER IDENTIFICATION</span><strong>' + clues.length + (clues.length===1?' clue':' clues') + ' revealed</strong></div><div class="whoami-clues">' + clues.map(function (cl, i) {
       return '<div class="whoami-clue' + (i === clues.length - 1 ? ' whoami-clue-latest' : '') + '">' +
         '<span class="whoami-clue-num">' + (i + 1) + '</span>' +
         '<span class="whoami-clue-text">' + esc(cl.display_text || '') + '</span></div>';
@@ -2891,11 +2891,13 @@ function renderDriveProgressionBody(v, s) {
   var statusHtml;
   if (v.mode === 'YARDAGE') {
     var pos = v.field_position_yards || 0, total = v.field_length_yards || 100;
-    var pct = Math.min(100, Math.round(100 * pos / total));
+    var pct = Math.max(0, Math.min(100, Math.round(100 * pos / total)));
+    var gain = s && s.result && Number(s.result.yards_gained);
+    var prior = s && s.screen === ENGINE_GAME_SCREEN.ANSWERED && gain > 0 ? Math.max(0, pct - 100 * gain / total) : pct;
     statusHtml = '<div class="broadcast-field" aria-label="' + pos + ' of ' + total + ' yards">' +
-      '<div class="broadcast-field-endzone">END ZONE</div><div class="broadcast-field-lines"></div>' +
-      '<div class="broadcast-field-drive" style="width:' + pct + '%"></div>' +
-      '<div class="broadcast-field-ball" style="left:' + pct + '%"><span></span></div>' +
+      '<div class="broadcast-field-endzone">READS</div><div class="broadcast-field-lines"></div><div class="gd-yard-numbers" aria-hidden="true">START<span>50%</span><span>GOAL</span></div>' +
+      '<div class="broadcast-field-drive" style="--gd-from:' + prior + '%;--gd-to:' + pct + '%;width:' + pct + '%"></div>' +
+      '<div class="broadcast-field-ball" style="--gd-from:' + prior + '%;--gd-to:' + pct + '%;left:clamp(12px,' + pct + '%,calc(100% - 12px))"><span></span></div>' +
       '<div class="broadcast-field-score"><strong>' + pos + '</strong><span>YARDS</span></div></div>';
   } else {
     var downsLeft = v.downs_remaining != null ? v.downs_remaining : (v.downs_total || 4);
@@ -2903,7 +2905,7 @@ function renderDriveProgressionBody(v, s) {
     var boxes = [];
     for (var i = 0; i < downsTotal; i++) boxes.push('<span class="goal-line-down' + (i < downsLeft ? ' is-live' : '') + '"><b>' + (i + 1) + '</b></span>');
     statusHtml = '<div class="goal-line-board"><span class="goal-line-kicker">GOAL LINE STAND</span>' +
-      '<strong>DOWN ' + Math.min(downsTotal, downsTotal - downsLeft + 1) + '</strong><div class="goal-line-downs">' + boxes.join('') + '</div></div>';
+      '<strong>DOWN ' + Math.min(downsTotal, downsTotal - downsLeft + 1) + '</strong><div class="gd-goal-field" aria-hidden="true"><span>READS</span><i></i><i></i><i></i></div><div class="goal-line-downs">' + boxes.join('') + '</div></div>';
   }
   if (v.ended) {
     return statusHtml + '<div class="quiz-feedback" aria-live="polite">' +
@@ -2991,7 +2993,7 @@ function renderRelationshipChainBody(v, s) {
 // .learn-filter-input + Submit pattern rather than a third input style.
 function renderGuessTheSeasonBody(v, s) {
   return stadiumRoundBar('ARCHIVE FILE', v.round_index + 1, v.round_count) +
-    '<div class="archive-board"><div class="archive-stamp">SEASON <strong>????</strong></div>' +
+    '<div class="archive-board gd-archive"><div class="archive-stamp">SEASON <strong>????</strong><small>' + v.clues.length + ' clues in file</small></div>' +
     '<div class="archive-clues">' + v.clues.map(function (cl, i) {
       return '<div class="archive-clue"><span>CLUE ' + String(i + 1).padStart(2, '0') + '</span><strong>' + esc(cl.display_text) + '</strong></div>';
     }).join('') + '</div></div>' +
@@ -3006,7 +3008,7 @@ function renderGuessTheSeasonBody(v, s) {
 // entry for the disclosed consolidation note this format fulfills.
 function renderPairwiseCompareBody(v, s) {
   return stadiumRoundBar('HEAD TO HEAD', v.round_index + 1, v.round_count) +
-    '<div class="duel-marquee"><span>PLAYER A</span><b>VS</b><span>PLAYER B</span></div>' +
+    '<div class="duel-marquee gd-duel"><span>PLAYER A</span><b>VS</b><span>PLAYER B</span></div>' +
     stadiumQuestionHtml('THE MATCHUP', v.prompt) +
     renderBinaryChoiceHtml(
       { code: 'A', label: v.entity_a.label },
@@ -3036,7 +3038,7 @@ function renderPickTheImpostorBody(v, s) {
 // renderCandidateCardsHtml, same as PICK_THE_IMPOSTOR.
 function renderMissingPieceBody(v, s) {
   return stadiumRoundBar('COMPLETE THE BOARD', v.round_index + 1, v.round_count) +
-    '<div class="missing-board">' + v.group_members.map(function (label) {
+    '<div class="gd-mode-caption">' + v.group_members.length + ' KNOWN · 1 OPEN SLOT</div><div class="missing-board">' + v.group_members.map(function (label) {
       return '<div class="missing-board-piece">' + esc(label) + '</div>';
     }).join('') + '<div class="missing-board-piece is-empty"><strong>?</strong><span>MISSING</span></div></div>' +
     stadiumQuestionHtml('FILL THE OPEN SLOT', v.prompt) +
@@ -3066,7 +3068,7 @@ function renderBeforeAfterBody(v, s) {
 // PICK_THE_IMPOSTOR/MISSING_PIECE. Zero new CSS.
 function renderCareerPathBody(v, s) {
   return stadiumRoundBar('CAREER TRANSACTION WIRE', v.round_index + 1, v.round_count) +
-    '<div class="career-route">' + v.path.map(function (label, i) {
+    '<div class="gd-mode-caption">CAREER STOPS · ' + v.path.length + '</div><div class="career-route">' + v.path.map(function (label, i) {
       return '<div class="career-stop"><span>' + (i + 1) + '</span><strong>' + esc(label) + '</strong></div>';
     }).join('<div class="career-route-line"><i></i></div>') + '</div>' +
     stadiumQuestionHtml('NAME THE TRAVELER', 'Which player had this career path?') +
@@ -3253,7 +3255,7 @@ function renderKingOfTheHillBody(v, s) {
 // new app.js plumbing needed for this format.
 function renderFactOrFakeBody(v, s) {
   return stadiumRoundBar('BOOTH REVIEW', v.round_index + 1, v.round_count) +
-    '<div class="review-monitor"><span class="review-monitor-label">RULING ON THE FIELD</span>' +
+    '<div class="review-monitor gd-review"><div class="gd-review-head"><span class="review-monitor-label">RULING ON THE FIELD</span><span>UNDER REVIEW</span></div>' +
     '<div class="quiz-question stadium-question">' + esc(v.statement) + '</div><span class="review-scanline"></span></div>' +
     renderBinaryChoiceHtml(
       { code: 'TRUE', label: 'TRUE' },
@@ -3339,7 +3341,7 @@ function renderMysteryRosterBody(v, s) {
     ? '<div class="mystery-reveal-row" role="group" aria-label="Reveal another clue"><button class="btn-secondary mystery-reveal-btn" data-mechanic-mystery-reveal>Open Next File <span>' + (v.max_clues - v.clues_revealed) + ' left</span></button></div>'
     : '';
   return stadiumRoundBar('MYSTERY WAR ROOM · ' + v.score + ' PTS', v.round_index + 1, v.round_count) +
-    '<div class="mystery-file-stack">' + v.clues.map(function (c, i) {
+    '<div class="gd-scout-heading"><span class="gd-mode-caption">ROSTER FILES</span><strong>' + esc(String(v.clues_revealed)) + ' / ' + esc(String(v.max_clues)) + ' opened</strong></div><div class="mystery-file-stack">' + v.clues.map(function (c, i) {
       return '<div class="mystery-file"><span>CLUE ' + (i + 1) + '</span><strong>' + esc(c) + '</strong></div>';
     }).join('') + '</div>' +
     revealBtn +
@@ -3441,7 +3443,7 @@ function renderBracketTreeBody(v, s) {
         '</div>';
     }).join('');
     return '<div class="bracket-round' + (isActive ? ' bracket-round-active' : '') + '">' +
-      '<div class="encyc-subcategory-label">' + esc(r.round_label) + '</div>' + matchupsHtml + '</div>';
+      '<div class="encyc-subcategory-label gd-bracket-heading">' + esc(r.round_label) + '<span>' + r.matchups.filter(function(m){return m.your_pick !== undefined;}).length + ' / ' + r.matchups.length + ' picked</span></div>' + matchupsHtml + '</div>';
   }).join('');
 }
 function renderMechanicPilotScreen() {

@@ -262,7 +262,7 @@ function renderPickemScreen() {
   var header = '<div class="' + panelClass + '">' + renderReadsShellHeader(headerOpts) +
     broadcastMarqueeHtml(s.league + ' · WEEK ' + v.week, 'PICK YOUR WINNERS', v.season + ' SEASON · Picks lock when games start') +
     broadcastScorebugHtml([['PICKED', v.picks_made + '/' + v.game_count], ['CORRECT', v.correct_count], ['GRADED', v.graded_count]]) +
-    renderPickemSeasonRecordHtml(s) +
+    renderPickemSeasonRecordHtml(s) + gdGameProgressHtml('WEEKLY PICKS SUBMITTED',v.picks_made,v.game_count) +
     renderPickemWeekRail(s) +
     (s.league === 'CFB' ? renderPickemSlateChips(s) : '') +
     (s.lastPickError ? '<div class="quiz-feedback">' + esc(s.lastPickError) + '</div>' : '') +
@@ -418,7 +418,7 @@ function pickemGameCardHtml(g, s) {
   var outcome = outcomeText ? '<div class="quiz-feedback">' + esc(outcomeText) + '</div>' : '';
 
   return '<div class="panel stadium-game broadcast-finish broadcast-finish--pickem pickem-game-card' + (s.league === 'CFB' ? ' broadcast-finish--cfb' : '') + (isFinal ? ' pickem-game-final' : '') + '">' +
-    '<div class="pickem-game-status-row">' + statusChip + '</div>' +
+    '<div class="pickem-game-status-row">' + statusChip + '<span class="gd-pick-state">'+(s.pendingPickGameId===g.game_id?'SAVING PICK':g.your_pick?'PICK SAVED':isLocked?'PICKS CLOSED':'MAKE YOUR PICK')+'</span></div>' +
     '<div class="binary-choice-row pickem-matchup-row">' +
       pickemTeamButtonHtml(g, s, 'away') +
       '<div class="binary-choice-vs"><span class="pickem-at-mark">@</span></div>' +

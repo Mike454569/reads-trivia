@@ -1883,12 +1883,12 @@ function weeklyDailyRecapHtml(compact) {
     }).join('') + '</div>' +
     '</section>';
 }
-function dailyChallengeCardHtml() {
+function dailyChallengeCardHtml(includeRotation) {
   var already = playedToday();
   var streak = getStreak();
   var streakBit = streak.count > 0 ? icon('flame', 'streak-flame') + ' ' + streak.count + '-day streak' : '';
   var badge = '<span class="daily-flame-badge">' + icon('flame') + '</span>';
-  var eyebrow = '<div class="daily-card-eyebrow">YOUR DAILY 5 · V3</div>';
+  var eyebrow = '<div class="daily-card-eyebrow">DAILY CHALLENGE</div>';
   if (already) {
     var r = getDailyResult();
     var label = r.label || ((r.correct || 0) + ' / ' + (r.total || DAILY_SIZE) + ' correct');
@@ -1905,14 +1905,14 @@ function dailyChallengeCardHtml() {
     '<div class="daily-card-deco" aria-hidden="true">' + icon('football') + '</div>' +
     eyebrow +
     '<div class="daily-card-title">' + badge + ' Daily Reads</div>' +
-    '<p class="mode-desc">Five quick games. About five minutes. ' +
+    '<p class="mode-desc">Five quick questions. About five minutes. ' +
       (personalized ? 'Built around your teams, weak spots, recent performance, and Football Rating.' : 'Your mix adapts as you play.') +
       '</p>' +
     '<div class="daily-v2-mechanics">' + dailyMechanicPreviewHtml() + '</div>' +
     '<p class="daily-difficulty-note">' + icon('target') + ' Today’s target: <b>' + esc(dailyDifficultyLabel(adaptiveDailyDifficulty())) + '</b></p>' +
     (streakBit ? '<p class="daily-card-streak">' + streakBit + '</p>' : '') +
     '<button class="btn-primary" data-daily-start>Start My Daily 5' + icon('arrowRight', 'daily-cta-arrow') + '</button>' +
-    '</div>' + dailyFormatRotationHtml(true);
+    '</div>' + (includeRotation === false ? '' : dailyFormatRotationHtml(true));
 }
 function dailyMechanicInstructions(q) {
   var id = q._dailyMechanic || 'quick';
@@ -2128,8 +2128,14 @@ function loadScript(src) {
     el.onerror = function () { reject(new Error('Failed to load ' + src)); };
     document.body.appendChild(el);
   });
-  loadingScripts[src] = p;
-  return p;
+  // Keep concurrent loads shared, but allow a fresh attempt after a failed download.
+  loadingScripts[src] = p.then(function () {
+    delete loadingScripts[src];
+  }, function (err) {
+    delete loadingScripts[src];
+    throw err;
+  });
+  return loadingScripts[src];
 }
 // The top-level `var QUIZ = window.QUIZ_DATA || []`-style aliases (near the
 // top of this file) are only captured once at parse time, so a data file
@@ -4178,7 +4184,7 @@ function communityBattleHtml(league, team) {
   var opponent=communityBattleTeam(league,team);
   if(!opponent)return '';
   var us=communityWeeklyTeamPoints(league,team), them=communityWeeklyTeamPoints(league,opponent), total=Math.max(1,us+them);
-  var usPct=Math.round(100*us/total), known=!!communityKnownRival(league,team);
+  var usPct=us+them===0?50:Math.round(100*us/total), known=!!communityKnownRival(league,team);
   var lead=us===them?'Tied up':us>them?team.name+' leads':opponent.name+' leads';
   return '<section class="community-battle-card">'+
     '<div class="community-battle-head"><div><span class="dashboard-eyebrow">'+(known?'RIVALRY BATTLE':'WEEKLY TEAM BATTLE')+'</span><h3>'+esc(team.name)+' vs. '+esc(opponent.name)+'</h3></div><b>'+esc(lead)+'</b></div>'+
@@ -4234,7 +4240,8 @@ function communityWeeklyPulseHtml(league,team){
   var cutoff=Date.now()-7*86400000, rows=(communityRows||[]).filter(function(r){return communityCreatedAtMs(r)>=cutoff;});
   var posters={},reactions=0,challenges=0;
   rows.forEach(function(r){if(r.authorName)posters[slugify(r.authorName)]=true;reactions+=Object.keys(r.reactions||{}).length;if(r.activityKind==='challenge')challenges++;});
-  var dailyRows=dailyRivalScopeRows(dailyRivalRows('week'),'team');
+  var field=league==='cfb'?'favoriteCfbTeam':'favoriteNflTeam';
+  var dailyRows=dailyRivalRows('week').filter(function(r){return r[field]===team.id;});
   return '<section class="community-weekly-pulse"><div class="community-feed-head"><h3>This Week in '+esc(team.name)+'</h3><span>Community v2</span></div><div class="community-pulse-grid"><div><b>'+Object.keys(posters).length+'</b><small>Active fans</small></div><div><b>'+rows.length+'</b><small>Posts + results</small></div><div><b>'+reactions+'</b><small>Reactions</small></div><div><b>'+challenges+'</b><small>Challenges cleared</small></div><div><b>'+dailyRows.length+'</b><small>Daily competitors</small></div></div></section>';
 }
 function renderCommunityScreen() {
@@ -4279,10 +4286,10 @@ function renderCommunityScreen() {
       (rating ? '<span>' + rating.score + ' rating</span>' : '') +
       (streak.count ? '<span>' + streak.count + '-day streak</span>' : '') +
     '</div>' +
-    communityTeamPulseHtml(league, team) +
-    communityWeeklyPulseHtml(league, team) +
     communityBattleHtml(league, team) +
     communityChallengeHtml(league, team) +
+    communityTeamPulseHtml(league, team) +
+    communityWeeklyPulseHtml(league, team) +
     communityDailyRivalsHtml(league, team) +
     communityLeaderboardHtml(league, team) +
     composer +
@@ -4406,142 +4413,55 @@ function modeMarkFamily(m) {
   if (/bracket|gauntlet|elimination|survival/i.test(id) || iconName === 'trophy') return 'tournament';
   return 'trivia';
 }
-function modeLogoVariant(m) {
-  var key = String((m && (m.id || m.title)) || 'reads');
-  return Math.abs(hashStr(key + '|mode-logo-v3')) % 12;
-}
-function readsGameIdentitySvg(m) {
-  var id=String((m&&m.id)||'');
-  var title=String((m&&m.title)||'');
-  var key=id+' '+title;
-  var common='viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
-  if (/higher.?lower/i.test(key)) return '<svg '+common+'><path d="M14 31V13m0 0-6 6m6-6 6 6M34 17v18m0 0-6-6m6 6 6-6"/><path d="M22 24h4"/></svg>';
-  if (/speed|blitz|timer|quick|rapid/i.test(key)) return '<svg '+common+'><path d="M27 6 15 26h9l-4 16 14-23h-9z"/></svg>';
-
-  // A real, complete Reads R. The old mark was two disconnected path
-  // fragments and rendered like a broken leaf/scribble at card size.
-  var readsR='<path d="M19 35V14h9c5 0 8 2.7 8 7s-3 7-8 7h-9M27 28l9 8M19 21h9" stroke-width="3.2"/>';
-
-  // Prefer a meaningful football silhouette from the game's family so
-  // adjacent catalog rows do not repeatedly hash to the same football.
-  var family=(typeof modeMarkFamily==='function')?modeMarkFamily(m):'';
-  var v;
-  if(family==='survival') v=0;
-  else if(family==='board'||family==='stats') v=4;
-  else if(family==='strategy') v=3;
-  else if(family==='roster'||family==='identify') v=1;
-  else v=Math.abs(hashStr((id||title)+'|reads-core-icons-v2'))%5;
-
-  var body='';
-  if(v===0){ // Reads badge
-    body='<rect x="7" y="7" width="34" height="34" rx="11"/>'+readsR;
-  }else if(false){
-    body='<path d="M7 28c0-12 7-20 19-20 9 0 15 4 18 11l-9 5v11H24v-7H7z"/><path d="M35 24h9"/>'+readsR;
-  }else if(v===1){ // standalone Reads badge + full R
-    body='<rect x="7" y="7" width="34" height="34" rx="11"/>'+readsR;
-  }else if(v===2){ // jersey + full R
-    body='<path d="m15 9 9 5 9-5 9 9-7 6v16H13V24l-7-6z"/>'+readsR;
-  }else if(v===3){ // jersey + full R
-    body='<path d="m15 9 9 5 9-5 9 9-7 6v16H13V24l-7-6z"/>'+readsR;
-  }else{ // trophy: clean standalone symbol, no fake branding inside it
-    body='<path d="M16 8h16v9c0 8-3 13-8 16-5-3-8-8-8-16z"/><path d="M12 12H7c0 8 3 12 10 12M36 12h5c0 8-3 12-10 12M24 33v6M17 41h14"/>';
-  }
-  return '<svg '+common+'>'+body+'</svg>';
+// Reads brand identity: use the original app artwork, never a substitute R.
+// The plain tile is reserved for daily, discovery and knowledge/utility formats.
+function readsEquipmentIcon(type, logo) {
+  var shapes = {"helmet":["<path d=\"M8 43C4 35 4 24 9 15C15 5 26 2 37 5C48 8 55 16 57 25C49 26 44 31 42 39L39 47C36 54 28 57 21 52C15 47 12 43 8 43Z\"/><path d=\"M46 30L51 51M45 37H64Q67 37 67 40V51Q67 54 64 54H49Q43 54 39 51M36 45H67\" fill=\"none\" stroke=\"#c7ccc7\"/><circle cx=\"30\" cy=\"44\" r=\"3\" fill=\"none\"/>",19,12,23],"trophy":["<path d=\"M17 7H55V24C55 38 47 47 36 47S17 38 17 24Z\"/><path d=\"M17 12H7V20C7 29 11 35 20 36M55 12H65V20C65 29 61 35 52 36M17 12H55\" fill=\"none\"/><path d=\"M33 47V57M39 47V57M24 61Q24 57 28 57H44Q48 57 48 61Z\"/>",24,15,24],"playbook":["<rect x=\"14\" y=\"5\" width=\"44\" height=\"54\" rx=\"5\"/><path d=\"M22 5V59M28 48L38 43L49 49M45 43L49 49L43 52\" fill=\"none\" stroke=\"#bfc5bf\"/>",27,12,26],"field":["<rect x=\"3\" y=\"10\" width=\"66\" height=\"44\" rx=\"3\" fill=\"#214b34\"/><path d=\"M13 10V54M24 10V54M36 10V54M48 10V54M59 10V54\" stroke=\"#a5b9aa\" stroke-width=\"1\"/><path d=\"M3 10H13V54H3ZM59 10H69V54H59Z\" fill=\"#111b15\"/>",23,19,26],"ring":["<ellipse cx=\"36\" cy=\"42\" rx=\"24\" ry=\"18\" fill=\"#705528\"/><ellipse cx=\"36\" cy=\"43\" rx=\"14\" ry=\"11\" fill=\"#101612\"/><rect x=\"12\" y=\"5\" width=\"48\" height=\"36\" rx=\"10\"/><rect x=\"16\" y=\"9\" width=\"40\" height=\"28\" rx=\"7\" fill=\"none\" stroke-dasharray=\"2 3\"/>",23,10,26],"scoreboard":["<rect x=\"3\" y=\"9\" width=\"66\" height=\"46\" rx=\"5\"/><path d=\"M3 31H69M36 31V55\" fill=\"none\" stroke=\"#77867c\"/><text x=\"20\" y=\"48\" text-anchor=\"middle\" fill=\"#d9b363\" stroke=\"none\" font-size=\"15\" font-family=\"sans-serif\" font-weight=\"bold\">28</text><text x=\"52\" y=\"48\" text-anchor=\"middle\" fill=\"#e7ebe6\" stroke=\"none\" font-size=\"15\" font-family=\"sans-serif\" font-weight=\"bold\">24</text>",25,10,22],"shield":["<path d=\"M36 3L61 13V32Q61 48 36 61Q11 48 11 32V13Z\"/><path d=\"M36 9L55 17V32Q55 44 36 54Q17 44 17 32V17Z\" fill=\"none\" stroke=\"#867344\"/>",19,15,34],"draftcard":["<rect x=\"14\" y=\"4\" width=\"44\" height=\"56\" rx=\"5\"/><path d=\"M20 41H52M20 48H44M20 53H50\" fill=\"none\" stroke=\"#bfc5bf\"/><path d=\"M48 5V17L52 14L56 17V5\" fill=\"#d9b363\"/>",21,9,30],"stopwatch":["<circle cx=\"36\" cy=\"35\" r=\"25\"/><path d=\"M36 10V4M29 4H43M54 15L60 9\" fill=\"none\" stroke-width=\"3\"/><path d=\"M36 14V18M36 52V56M15 35H19M53 35H57\" stroke=\"#bfc5bf\"/>",21,20,30],"goalpost":["<path d=\"M12 5V38H60V5M36 38V59\" fill=\"none\" stroke-width=\"4\"/><path d=\"M25 59H47\" stroke=\"#bfc5bf\"/>",22,7,28],"headset":["<path d=\"M12 34V28a24 24 0 0 1 48 0v6\" fill=\"none\" stroke-width=\"4\"/><rect x=\"5\" y=\"29\" width=\"14\" height=\"25\" rx=\"6\"/><rect x=\"53\" y=\"29\" width=\"14\" height=\"25\" rx=\"6\"/><path d=\"M60 54Q60 61 43 61\" fill=\"none\"/><rect x=\"34\" y=\"58\" width=\"10\" height=\"5\" rx=\"2\" fill=\"#bfc5bf\"/>",21,18,30],"stadium":["<ellipse cx=\"36\" cy=\"28\" rx=\"32\" ry=\"19\"/><path d=\"M4 28v13q32 27 64 0V28\"/><ellipse cx=\"36\" cy=\"28\" rx=\"24\" ry=\"12\" fill=\"#214b34\"/><path d=\"M12 16V6H22M60 16V6H50M12 47v5M60 47v5\" fill=\"none\"/>",24,16,24],"belt":["<rect x=\"3\" y=\"21\" width=\"66\" height=\"24\" rx=\"5\"/><path d=\"M22 9H50L60 20V44L50 55H22L12 44V20Z\" fill=\"#705528\"/><path d=\"M25 14H47L54 23V41L47 50H25L18 41V23Z\" fill=\"#111713\"/>",21,17,30],"clipboard":["<rect x=\"14\" y=\"8\" width=\"44\" height=\"52\" rx=\"5\"/><rect x=\"25\" y=\"4\" width=\"22\" height=\"11\" rx=\"3\" fill=\"#705528\"/><path d=\"M21 50l9-6 10 5 10-9m-5 0h5v5\" fill=\"none\" stroke=\"#bfc5bf\"/>",23,16,26],"card":["<rect x=\"23\" y=\"7\" width=\"39\" height=\"49\" rx=\"4\" transform=\"rotate(9 42 31)\" fill=\"#705528\"/><rect x=\"12\" y=\"4\" width=\"42\" height=\"55\" rx=\"5\"/><path d=\"M19 43H47M19 49H42M19 54H47\" stroke=\"#bfc5bf\"/>",19,10,28],"podium":["<path d=\"M14 20H58L53 59H19Z\"/><rect x=\"9\" y=\"16\" width=\"54\" height=\"8\" rx=\"3\" fill=\"#705528\"/><path d=\"M29 16V7L21 3M43 16V7L51 3M15 59H57\" fill=\"none\"/>",23,27,26],"camera":["<rect x=\"5\" y=\"17\" width=\"44\" height=\"31\" rx=\"5\"/><path d=\"M49 25L67 16V49L49 40Z\"/><path d=\"M14 17V10H39V17M27 48V54M15 60L27 54L39 60\" fill=\"none\"/>",15,20,24],"pennant":["<path d=\"M9 4V60\" stroke-width=\"3\"/><path d=\"M10 9H66L53 28L66 47H10Z\" fill=\"#705528\"/><path d=\"M15 14H57L47 28L57 42H15Z\" fill=\"#111713\"/>",20,16,24],"ticket":["<path d=\"M4 13H68V25Q56 32 68 39V51H4V39Q16 32 4 25Z\"/><path d=\"M50 13V51\" stroke-dasharray=\"2 3\"/><path d=\"M55 22H63M55 27H63M55 32H63M55 37H63M55 42H63\" stroke=\"#bfc5bf\"/>",16,18,28],"bracket":["<path d=\"M3 5H13V18H22V32H27M3 30H13V18M3 37H13V49H22V32M3 60H13V49M69 5H59V18H50V32H45M69 30H59V18M69 37H59V49H50V32M69 60H59V49\" fill=\"none\"/><circle cx=\"36\" cy=\"32\" r=\"15\"/>",24,20,24],"locker":["<rect x=\"15\" y=\"3\" width=\"42\" height=\"58\" rx=\"4\"/><path d=\"M22 10H50M22 14H50M22 18H50M22 48H50M22 52H50M22 56H50M51 29V39\" stroke=\"#bfc5bf\"/>",23,21,24]};
+  var d = shapes[type];
+  if (!d) return '';
+  return '<svg class="reads-brand-equipment" viewBox="0 0 72 64" aria-hidden="true" focusable="false"><g fill="#111713" stroke="#d9b363" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">'+d[0]+'</g><svg x="'+d[1]+'" y="'+d[2]+'" width="'+d[3]+'" height="'+d[3]+'" viewBox="0 0 832 832"><image href="'+logo+'" width="832" height="832"/></svg></svg>';
 }
 function modeLogoSvg(m) {
-  var id = String((m && m.id) || '');
-  var identityKey=(id+' '+String((m&&m.title)||'')).toLowerCase();
-  // User-facing game identity is intentionally a small Reads-branded football
-  // family. Only speed and Higher/Lower retain mechanic-specific symbols.
-  if (!/^(quiz|cfbquiz|grid|cfbgrid|iq|cfbiq|playerclues|cfbplayerclues|pickem|cfbpickem|h2h|learn|daily)$/.test(id.toLowerCase())) {
-    return readsGameIdentitySvg(m);
-  }
-  var family = modeMarkFamily(m);
-  var v = modeLogoVariant(m);
-  var common = 'viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
-  var body = '';
+  var key = String((m && m.id) || '').toLowerCase();
+  var plain = /^(daily|learn|profile|community|leaderboard|h2h|games|social|ranks|quiz|cfbquiz|iq|cfbiq|grid|cfbgrid)$/.test(key);
+  var logo = 'assets/brand/reads-logo-square.jpg';
+  // Equipment identities are presentation-only; no mode routing changes.
+  // Specific identities before broad fallback matches; league variants share artwork.
+  if (/king.?of.?the.?hill|head.?to.?head.?duel|best.?of.?seven/i.test(key)) return readsEquipmentIcon('belt', logo);
+  if (/rivalry.?lookup|team.?history|franchise.?history/i.test(key)) return readsEquipmentIcon('pennant', logo);
+  if (/rivalry|matchup/i.test(key)) return readsEquipmentIcon('stadium', logo);
+  if (/bracket|championship.?run|playoff.?run/i.test(key)) return readsEquipmentIcon('bracket', logo);
+  if (/draft.?guess|draft.?pick|draft.?history/i.test(key)) return readsEquipmentIcon('podium', logo);
+  if (/career.?path|map.?the.?career|player.?history|blind.?resume/i.test(key)) return readsEquipmentIcon('card', logo);
+  if (/historic.?game|classic.?game|game.?result|guess.?the.?season/i.test(key)) return readsEquipmentIcon('ticket', logo);
+  if (/missing.?piece|one.?school.?missing|odd.?college.?out|mystery.?roster|offense.?college/i.test(key)) return readsEquipmentIcon('locker', logo);
+  if (/^learn$|film.?room|film.?study/i.test(key)) return readsEquipmentIcon('camera', logo);
+  if (/scheme|formation|play.?call|x.?and.?o|strategy/i.test(key)) return readsEquipmentIcon('clipboard', logo);
 
-  if (id === 'quiz' || id === 'cfbQuiz') {
-    body = '<path d="M10 15c6-7 22-7 28 0l-3 18c-6 5-16 5-22 0z"/><path d="M20 20c.8-3 6.8-3.5 8.5-.5 2.3 4-4.5 4.2-4.5 8"/><path d="M24 33h.01"/>';
-  } else if (id === 'grid' || id === 'cfbGrid') {
-    body = '<rect x="8" y="8" width="32" height="32" rx="6"/><path d="M18.7 8v32M29.3 8v32M8 18.7h32M8 29.3h32"/><circle cx="24" cy="24" r="3.2"/>';
-  } else if (id === 'blitz' || id === 'cfbBlitz') {
-    body = '<path d="M10 35V17M38 35V17M10 22h28"/><path d="M27 7 17 25h8l-4 16 11-21h-8z"/>';
-  } else if (id === 'speed' || id === 'cfbSpeed') {
-    body = '<circle cx="23" cy="26" r="14"/><path d="M23 12V7M18 7h10M23 26l8-6"/><path d="M34 13l3-3"/>';
-  } else if (id === 'silhouette') {
-    body = '<path d="M15 35c1-7 5-10 9-10s8 3 9 10"/><circle cx="24" cy="16" r="7"/><path d="M12 38h24"/>';
-  } else if (id === 'iq' || id === 'cfbIq') {
-    body = '<path d="M18 36c-5-1-8-5-8-10 0-4 2-7 5-9 0-6 8-9 12-5 5-3 11 1 11 7 3 2 4 5 3 9-1 5-5 8-10 8"/><path d="M24 12v24M18 18h6M24 24h7M17 30h7"/>';
-  } else if (id === 'legends' || id === 'cfbLegends') {
-    body = '<path d="M16 9h16v7c0 7-3 12-8 15-5-3-8-8-8-15z"/><path d="M12 12H8c0 7 3 10 9 10M36 12h4c0 7-3 10-9 10M24 31v6M18 39h12"/><circle cx="24" cy="16" r="3"/>';
-  } else if (id === 'higherLower') {
-    body = '<path d="M14 31V13m0 0-6 6m6-6 6 6M34 17v18m0 0-6-6m6 6 6-6"/><path d="M22 24h4"/>';
-  } else if (id === 'playerClues' || id === 'cfbPlayerClues') {
-    body = '<circle cx="20" cy="20" r="10"/><path d="m28 28 10 10"/><circle cx="17" cy="18" r="1.2" fill="currentColor" stroke="none"/><circle cx="22" cy="18" r="1.2" fill="currentColor" stroke="none"/><path d="M16 24c2-2 6-2 8 0"/>';
-  } else if (/pickem/i.test(id)) {
-    body = '<path d="M8 24c7-10 25-10 32 0-7 10-25 10-32 0z"/><path d="m17 24 5 5 10-11"/>';
-  } else if (id === 'h2h') {
-    body = '<path d="M8 16c5-4 11-4 16 0v16c-5 4-11 4-16 0zM40 16c-5-4-11-4-16 0v16c5 4 11 4 16 0z"/><path d="M19 24h10"/>';
-  } else if (id === 'learn') {
-    body = '<rect x="8" y="11" width="32" height="26" rx="5"/><path d="M13 16h5M13 32h5M30 16h5M30 32h5"/><path d="m21 18 9 6-9 6z"/>';
-  } else if (id === 'daily') {
-    body = '<rect x="9" y="11" width="30" height="28" rx="5"/><path d="M15 7v8M33 7v8M9 19h30"/><path d="m17 29 5 5 10-11"/>';
-  } else if (id === 'draft_guess') {
-    body = '<path d="M11 34h8V22h10v12h8"/><path d="M7 38h34"/><circle cx="24" cy="13" r="5"/><path d="M24 8V5"/>';
-  } else if (id === 'championship_guess') {
-    body = '<circle cx="24" cy="18" r="10"/><path d="M17 28l-3 11 10-5 10 5-3-11"/><path d="m20 18 3 3 6-7"/>';
-  } else if (id === 'lineup_guess') {
-    body = '<circle cx="24" cy="9" r="3"/><circle cx="14" cy="18" r="3"/><circle cx="34" cy="18" r="3"/><circle cx="10" cy="31" r="3"/><circle cx="24" cy="31" r="3"/><circle cx="38" cy="31" r="3"/><path d="M24 12v7M14 21l-4 7M34 21l4 7M24 22v6"/>';
-  } else if (family === 'board') {
-    body = '<rect x="8" y="8" width="32" height="32" rx="7"/><circle cx="16" cy="16" r="2.5"/><circle cx="32" cy="16" r="2.5"/><circle cx="16" cy="32" r="2.5"/><circle cx="32" cy="32" r="2.5"/><path d="M18 16h12M16 18v12M32 18v12M18 32h12"/>';
-  } else if (family === 'roster') {
-    body = '<circle cx="24" cy="13" r="4"/><circle cx="14" cy="27" r="4"/><circle cx="34" cy="27" r="4"/><path d="M24 17v5M18 24l3-2M30 24l-3-2M10 37h28"/>';
-  } else if (family === 'survival') {
-    body = '<path d="M24 7 38 12v10c0 9-5 15-14 19C15 37 10 31 10 22V12z"/><path d="M16 18h16M18 24h12M20 30h8"/>';
-  } else if (family === 'strategy') {
-    body = '<rect x="8" y="9" width="32" height="30" rx="6"/><path d="M14 31c4-8 8-12 15-12h5"/><path d="m30 15 4 4-4 4"/><circle cx="15" cy="31" r="2.5"/>';
-  } else if (family === 'identify') {
-    body = '<circle cx="21" cy="21" r="11"/><path d="m29 29 9 9"/><path d="M17 17c2-3 7-3 9 0M17 24c2 3 7 3 9 0"/>';
-  } else if (family === 'sequence') {
-    body = '<circle cx="11" cy="24" r="3"/><circle cx="24" cy="24" r="3"/><circle cx="37" cy="24" r="3"/><path d="M14 24h7M27 24h7"/><path d="m32 20 5 4-5 4"/>';
-  } else if (family === 'stats') {
-    body = '<path d="M10 37V25h7v12M21 37V17h7v20M32 37V10h7v27"/><path d="M8 40h33"/>';
-  } else if (family === 'timeline') {
-    body = '<path d="M8 24h32"/><circle cx="13" cy="24" r="3"/><circle cx="24" cy="24" r="3"/><circle cx="35" cy="24" r="3"/><path d="M13 17v-4M24 31v4M35 17v-4"/>';
-  } else if (family === 'tournament') {
-    body = '<path d="M10 10h8v7h8v7h8v7h4M10 38h8v-7h8v-7h8v-7h4"/><circle cx="40" cy="24" r="4"/>';
-  } else if (family === 'speed') {
-    body = '<path d="M8 16h20M5 24h23M10 32h18"/><path d="m31 10-7 14h7l-4 14 12-20h-7z"/>';
-  } else {
-    // Do not collapse the long-tail catalog into one generic scroll/card
-    // symbol. These are intentionally large-shape variants keyed by the
-    // individual game, so adjacent modes remain visibly distinct at 48px.
-    return readsGameIdentitySvg(m);
+  if (/coach|coordinator/i.test(key)) return readsEquipmentIcon('headset', logo);
+  if (/perfect.?drive|goal.?line|territory|red.?zone|field.?position/i.test(key)) return readsEquipmentIcon('field', logo);
+  if (/kick|field.?goal|extra.?point/i.test(key)) return readsEquipmentIcon('goalpost', logo);
+  if (/box.?score|game.?result|pick.?em|higher.?lower|stat.?|ranking|score/i.test(key)) return readsEquipmentIcon('scoreboard', logo);
+  if (/championship|heisman|playoff|bracket|award|super.?bowl/i.test(key)) return readsEquipmentIcon('trophy', logo);
+  if (/dynasty|era.?gauntlet|franchise.?marathon|history|hall.?of.?fame/i.test(key)) return readsEquipmentIcon('ring', logo);
+  if (/three.?strikes|survival|elimination|knockout|king.?of.?the.?hill|risk.?it|double.?or.?nothing|fact.?or.?fake|spot.?the.?fake/i.test(key)) return readsEquipmentIcon('shield', logo);
+  if (/draft.?guess|draft.?pick|recruit|signing/i.test(key)) return readsEquipmentIcon('draftcard', logo);
+  if (/speed|blitz|timer|rapid/i.test(key)) return readsEquipmentIcon('stopwatch', logo);
+  if (/player.?clues|three.?clues|silhouette|who.?am.?i|blind.?resume|mystery.?player/i.test(key)) return readsEquipmentIcon('helmet', logo);
+  if (/^learn$|^iq$|^cfbiq$|film|scheme|playbook|football.?iq/i.test(key)) return readsEquipmentIcon('playbook', logo);
+  if (plain) return '<img class="reads-brand-plain" src="'+logo+'" alt="" draggable="false">';
+  // Jersey treatment for player, roster and draft games; preserve the approved marks elsewhere.
+  if (/draft|lineup|roster|legends|playerclues|silhouette|who.?am.?i|career.?path|blind.?resume/.test(key)) {
+    return '<svg class="reads-brand-jersey" viewBox="0 0 72 64" aria-hidden="true" focusable="false">'+
+      '<path d="M25 5L13 10 3 22 14 32 20 27V59H52V27L58 32 69 22 59 10 47 5C45 12 27 12 25 5Z" fill="#111713" stroke="#d9b363" stroke-width="1.8" stroke-linejoin="round"/>'+
+      '<path d="M25 5Q36 24 47 5M8 17L19 27M53 27L64 17M20 54H52" fill="none" stroke="#d9b363" stroke-width="2" stroke-linejoin="round"/>'+
+      '<svg x="21" y="21" width="30" height="30" viewBox="0 0 832 832"><image href="'+logo+'" width="832" height="832"/></svg></svg>';
   }
 
-  var signature = [
-    '<path class="mode-logo-signature" d="M7 10h6"/>',
-    '<path class="mode-logo-signature" d="M35 10h6"/>',
-    '<path class="mode-logo-signature" d="M7 38h6"/>',
-    '<path class="mode-logo-signature" d="M35 38h6"/>',
-    '<circle class="mode-logo-signature" cx="8" cy="8" r="1.7"/>',
-    '<circle class="mode-logo-signature" cx="40" cy="8" r="1.7"/>',
-    '<circle class="mode-logo-signature" cx="8" cy="40" r="1.7"/>',
-    '<circle class="mode-logo-signature" cx="40" cy="40" r="1.7"/>',
-    '<path class="mode-logo-signature" d="m7 12 5-5"/>',
-    '<path class="mode-logo-signature" d="m36 7 5 5"/>',
-    '<path class="mode-logo-signature" d="m7 36 5 5"/>',
-    '<path class="mode-logo-signature" d="m36 41 5-5"/>'
-  ][v];
-
-  var fingerprintSeed=Math.abs(hashStr((m&&m.id||'reads')+'|vector-fingerprint-v1'));
-  var fx1=9+(fingerprintSeed%7), fy1=9+((fingerprintSeed>>3)%7);
-  var fx2=31+((fingerprintSeed>>6)%8), fy2=31+((fingerprintSeed>>9)%8);
-  var fingerprint=
-    '<path class="mode-logo-fingerprint" d="M'+fx1+' '+(fy1+4)+'l4-4m-4 0 4 4"/>'+
-    '<circle class="mode-logo-fingerprint" cx="'+fx2+'" cy="'+fy2+'" r="'+(1.2+((fingerprintSeed>>12)%3)*.35).toFixed(2)+'"/>';
-  return '<svg ' + common + '>' + body + signature + fingerprint + '</svg>';
+  return '<svg class="reads-brand-football" viewBox="0 0 72 54" aria-hidden="true" focusable="false">'+
+    '<path d="M3 27C13 11 25 4 36 4S59 11 69 27C59 43 47 50 36 50S13 43 3 27Z" fill="#111b15" stroke="#d9b363" stroke-width="1.8"/>'+
+    '<path d="M12 16L12 38M60 16L60 38" stroke="#b6b9af" stroke-width="2.4" stroke-linecap="round" opacity=".8"/>'+
+    '<svg x="19" y="10" width="34" height="34" viewBox="0 0 832 832"><image href="'+logo+'" width="832" height="832"/></svg></svg>';
 }
 function modeMarkHtml(m, size) {
   var league = modeLeagueFor(m);
@@ -5086,11 +5006,11 @@ function totalModeCount() {
 // urgent — moves into one compact "More Ways to Play" grid, the same
 // pattern the NFL/CFB mode grids already use, so the page reaches real
 // game content much sooner without losing any discoverability.
-function discoverGridHtml() {
+function discoverGridHtml(skipEndless) {
   // Endless Reads is a core retention mode, not an orphaned implementation.
   // Keep it visible alongside the other persistent ways-to-play.
   var endlessCard=(typeof endlessHomeCardHtml==='function')?endlessHomeCardHtml():'';
-  var cards = [endlessCard, h2hCardHtml(), h2hLiveCardHtml(), xsoCardHtml(), learnCardHtml(), friendsCardHtml(), studyCardHtml()]
+  var cards = [skipEndless ? '' : endlessCard, h2hCardHtml(), h2hLiveCardHtml(), xsoCardHtml(), learnCardHtml(), friendsCardHtml(), studyCardHtml()]
     .filter(function (html) { return html; });
   if (!cards.length) return '';
   return '<h2 class="mode-section-title">More Ways to Play</h2>' +
@@ -5139,10 +5059,25 @@ function progressionResultHookHtml() {
   return '<div class="progression-result-hook'+((careerUp||seasonUp)?' rank-up':'')+'">'+
     '<div class="progression-result-main"><span>'+((careerUp||seasonUp)?'RANK UP':'PROGRESSION')+'</span><b>+'+x.xp+' XP</b></div>'+
     '<div class="progression-result-lines">'+
-      '<span><b>Career:</b> '+esc(x.careerAfter.name)+(x.careerAfter.next?' · '+x.careerAfter.toNext+' XP to '+esc(x.careerAfter.next):' · Max rank')+'</span>'+
-      '<span><b>'+esc(x.seasonId)+' Season:</b> '+esc(x.seasonAfter.name)+(x.seasonAfter.next?' · '+x.seasonAfter.toNext+' XP to '+esc(x.seasonAfter.next):' · Top tier')+'</span>'+
+      '<span><b>Career:</b> '+(careerUp?esc(x.careerBefore.name)+' → ':'')+esc(x.careerAfter.name)+(x.careerAfter.next?' · '+x.careerAfter.toNext+' XP to '+esc(x.careerAfter.next):' · Max rank')+'</span>'+
+      '<span><b>'+esc(x.seasonId)+' Season:</b> '+(seasonUp?esc(x.seasonBefore.name)+' → ':'')+esc(x.seasonAfter.name)+(x.seasonAfter.next?' · '+x.seasonAfter.toNext+' XP to '+esc(x.seasonAfter.next):' · Top tier')+'</span>'+
     '</div>'+
   '</div>';
+}
+function gdCareerOverviewHtml(progression, earned, streak) {
+  var xp=Math.max(0,Number(progression.careerXp)||0), rank=progressionRankFor(xp);
+  var sid=footballSeasonIdForDate(), season=normalizeSeasonProgress((progression.seasons||{})[sid]);
+  var sr=seasonRankFor(season.xp);
+  return '<section class="gd-career-overview" aria-label="Career overview"><div class="gd-career-kicker">YOUR CAREER · '+esc(rank.name.toUpperCase())+'</div>'+
+    '<div class="gd-career-total"><strong>'+xp.toLocaleString()+'</strong><span>CAREER XP</span></div>'+
+    '<div class="gd-career-meter" role="progressbar" aria-label="Progress to next career rank" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+Math.round(rank.pct*100)+'"><i style="width:'+Math.round(rank.pct*100)+'%"></i></div>'+
+    '<p>'+(rank.next?rank.toNext.toLocaleString()+' XP to '+esc(rank.next):'Legend rank achieved')+'</p>'+
+    '<div class="gd-career-statgrid"><div><small>'+esc(sid)+' SEASON</small><b>'+esc(sr.name)+'</b><span>'+season.xp.toLocaleString()+' XP</span></div><div><small>TROPHY CASE</small><b>'+earned.length+' / '+BADGES.length+'</b><span>Achievements</span></div><div><small>DAILY STREAK</small><b>'+Math.max(0,Number(streak.count)||0)+'</b><span>Days</span></div></div>'+
+    '<button class="btn-secondary" data-go="daily">'+(playedToday()?'Review Daily Reads':'Play Daily Reads')+'</button></section>';
+}
+function gdRewardStatus(xp,min,active,selectedLabel,availableLabel) {
+  var remaining=Math.max(0,(Number(min)||0)-(Number(xp)||0));
+  return remaining?remaining.toLocaleString()+' XP to unlock':(active?selectedLabel:availableLabel);
 }
 function careerLadderHtml() {
   var xp=Number(getProgression().careerXp)||0, rank=progressionRankFor(xp);
@@ -5312,11 +5247,11 @@ function footballDNAHtml(compact) {
     '<div class="football-dna-traits">'+footballDNATraits().map(function(t){return '<div><span>'+esc(t.league.toUpperCase())+'</span><b>'+esc(t.category)+'</b><small>'+esc(t.level.name)+' · '+t.pct+'% over '+t.total+' reps</small><i><em style="width:'+t.level.pct+'%"></em></i></div>';}).join('')+'</div>'+
   '</section>';
 }
-function homePriorityFeedHtml() {
-  if (!state.name) return dailyChallengeCardHtml();
+function homePriorityFeedHtml(skipDaily) {
+  if (!state.name) return skipDaily ? '' : dailyChallengeCardHtml();
   var items=[];
   function add(priority, html, key) { if (html) items.push({priority:priority,html:html,key:key}); }
-  add(100, playedToday() ? '' : dailyChallengeCardHtml(), 'daily');
+  if (!skipDaily) add(100, playedToday() ? '' : dailyChallengeCardHtml(), 'daily');
   add(95, liveFootballHomeHtml(), 'live');
   add(90, friendRivalAlertHtml(), 'rival');
   add(85, retentionMissionHtml(), 'comeback');
@@ -5324,7 +5259,7 @@ function homePriorityFeedHtml() {
   add(75, teamBattleHtml(), 'team-battle');
   add(70, communityCardHtml(), 'community');
   add(65, continuePlayingCardHtml(), 'continue');
-  if (playedToday()) add(60, dailyChallengeCardHtml(), 'daily-done');
+  if (!skipDaily && playedToday()) add(60, dailyChallengeCardHtml(), 'daily-done');
   items.sort(function(a,b){return b.priority-a.priority;});
   var visible=items.slice(0,4);
   if(!visible.length) return '';
@@ -5377,29 +5312,43 @@ function personalDashboardHtml() {
     '</section>';
 }
 
-function renderHome() {
-  var homeRec=state.name?scoredModeRecommendations(1)[0]:null;
-  var dailyDone=playedToday();
-  var heroPrimary=dailyDone&&homeRec?homeRec.mode.id:'daily';
-  var heroPrimaryLabel=dailyDone&&homeRec?'Play '+homeRec.mode.title:'Play Today’s Reads';
-  return '<div class="hero personalized-home-2"><img src="assets/brand/reads-logo.jpg" alt="Reads" class="hero-logo" />' +
-    '<div class="hero-kicker">'+(state.name?'YOUR FOOTBALL HOME':'Built for people who actually know ball')+'</div>' +
-    '<h1 class="hero-tagline">'+(state.name?(dailyDone?'Daily handled. Here’s your next read.':'Your football day starts here.'):'NFL &amp; College Football trivia, ' + totalModeCount() + ' ways to play.')+'</h1>' +
-    favoriteTeamGreeting() +
-    '<p>'+(state.name?'Reads ranks what matters now from your teams, mastery, streak, season and recent play.':'One adaptive Football Rating tracks how good you actually are — across every mode, every device.')+'</p>' +
-    '<div class="hero-actions"><button class="btn-primary" data-go="'+esc(heroPrimary)+'">'+esc(heroPrimaryLabel)+' ' + icon('arrowRight') + '</button>' +
-    '<button class="btn-secondary" data-go="'+(state.name?'profile':'grid')+'">'+(state.name?'View My Football DNA':'Play Immaculate Grid')+'</button></div></div>' +
-    teamPickerPromptCardHtml() +
-    personalDashboardHtml() +
-    footballDNAHtml(true) +
-    homePriorityFeedHtml() +
-    recommendationShelfHtml() +
-    formatCollectionsHtml() +
-    formatDiscoveryHubHtml() +
-    discoverGridHtml() +
-    '<button class="btn-secondary leaderboard-link" data-go="leaderboard">' + icon('trophy') + ' View Leaderboard</button>' +
-    (getRating() ? '<button class="btn-secondary leaderboard-link" data-retake-intro>' + icon('restart') + ' Retake Intro Test (resets Football Rating)</button>' : '') ;
+// Game Day presentation only: reuses existing mode registry, actions and saved stats.
+var gameDayView = 'play';
+function gameDayButton(view, label, ico) {
+  return '<button type="button" class="gd-tab'+(gameDayView===view?' active':'')+'" data-gameday-view="'+view+'" aria-pressed="'+(gameDayView===view)+'">'+icon(ico)+'<span>'+label+'</span></button>';
 }
+function gameDayQuickHtml() {
+  var all=allPlayableModesUnique(), picks=[], ids=['quiz','cfbQuiz','grid','cfbGrid','higherLower','playerClues'];
+  ids.forEach(function(id){var m=all.find(function(x){return x.id===id;});if(m&&picks.length<4)picks.push(m);});
+  if(!picks.length)return '';
+  return '<section class="gd-quick"><div class="gd-section-head"><h2>Quick play</h2><button class="gd-text-button" data-gameday-view="games">All games '+icon('arrowRight')+'</button></div><div class="gd-quick-grid">'+picks.map(function(m){return '<button class="gd-quick-card" data-go="'+esc(m.id)+'">'+modeMarkHtml(m,'md')+'<b>'+esc(m.title)+'</b><small>'+esc(m.league==='mixed'?'NFL + CFB':m.league==='cfb'?'College':'NFL')+'</small></button>';}).join('')+'</div></section>';
+}
+function gameDayStatusHtml() {
+  var r=getRating(), tier=r?ratingTierFor(r.score):null, streak=getStreak();
+  return '<div class="gd-status"><button data-go="profile" class="gd-rating"><small>FOOTBALL RATING</small><b>'+ (r?esc(String(r.score)):'—')+'</b><span>'+ (tier?esc(tier.name):'Start your career')+'</span>'+(tier?'<span class="gd-track" role="progressbar" aria-label="Rating tier progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+Math.round(tier.pct*100)+'"><i style="width:'+Math.round(tier.pct*100)+'%"></i></span>':'')+'</button><div class="gd-streak">'+icon('flame')+'<b>'+Number(streak.count||0)+'</b><small>DAY STREAK</small></div></div>';
+}
+function renderHome() {
+  var tabs='<div class="gd-tabs" role="group" aria-label="Reads home sections">'+gameDayButton('play','Game Day','home')+gameDayButton('games','Games','grid')+gameDayButton('career','Career','trophy')+gameDayButton('arena','Social','users')+'</div>';
+  var head='<header class="gd-heading"><div><span class="gd-kicker">READS FOOTBALL</span><h1>'+ (gameDayView==='games'?'The playbook':gameDayView==='career'?'Your career':gameDayView==='arena'?'The arena':state.name?'Ready to play, '+esc(state.name)+'?':'Game day starts here.')+'</h1></div><span class="gd-field-mark" aria-hidden="true">'+icon('football')+'</span></header>';
+  var body='';
+  if(gameDayView==='games') body=formatDiscoveryHubHtml()+formatCollectionsHtml();
+  else if(gameDayView==='career') body=gameDayStatusHtml()+teamPickerPromptCardHtml()+personalDashboardHtml()+footballDNAHtml(true)+'<div class="gd-career-actions"><button class="btn-primary" data-go="profile">My profile</button><button class="btn-secondary" data-go="leaderboard">Leaderboard</button>'+(getRating()?'<button class="btn-secondary" data-retake-intro>Retake Intro Test (resets Football Rating)</button>':'')+'</div>';
+  else if(gameDayView==='arena') body=discoverGridHtml(true)+homePriorityFeedHtml(true)+'<button class="btn-secondary leaderboard-link" data-go="leaderboard">'+icon('trophy')+' View Leaderboard</button>';
+  else body=gameDayStatusHtml()+dailyChallengeCardHtml(false)+(typeof endlessHomeCardHtml==='function'?endlessHomeCardHtml():'')+gameDayQuickHtml()+continuePlayingCardHtml()+recommendationShelfHtml()+homePriorityFeedHtml(true)+dailyFormatRotationHtml(true);
+  return '<div class="gd-home gd-view-'+gameDayView+'">'+head+tabs+body+'</div>';
+}
+// The section selection is deliberately local UI state; it never writes to the engine.
+document.addEventListener('click',function(e){
+  var btn=e.target.closest('[data-gameday-view]');
+  if(!btn)return;
+  var view=btn.dataset.gamedayView;
+  if(['play','games','career','arena'].indexOf(view)===-1)return;
+  gameDayView=view;
+  if(state.screen!=='home') {closeModeSheet();goToMode('home');}
+  else {renderAll();window.scrollTo(0,0);}
+  var selected=document.querySelector('.gd-tabs [data-gameday-view="'+view+'"]');
+  if(selected)selected.focus({preventScroll:true});
+});
 
 /* ============================== NFL/CFB mode picker (dropdown / bottom sheet) ==============================
    Same panel serves as a small anchored dropdown on desktop and a full-width
@@ -6417,10 +6366,27 @@ function criteriaHeaderHtml(c) {
   }
   return '<div>' + esc(c.label) + '</div>';
 }
+function gdGameProgressHtml(label, done, total) {
+  total = Math.max(0, Math.floor(Number(total) || 0));
+  done = Math.min(total, Math.max(0, Math.floor(Number(done) || 0)));
+  var pct = total ? Math.round(done / total * 100) : 0;
+  return '<div class="gd-format-progress"><div><b>'+esc(label)+'</b><span>'+done+' / '+total+'</span></div><div class="gd-format-track" role="progressbar" aria-label="'+esc(label)+'" aria-valuemin="0" aria-valuemax="'+(total || 1)+'" aria-valuenow="'+done+'"><i style="width:'+pct+'%"></i></div></div>';
+}
+function gdGridScoutHtml(g) {
+  var cells=g.cells || [], correct=cells.filter(function(c){return c.correct===true;}).length, wrong=cells.filter(function(c){return c.correct===false;}).length;
+  return '<div class="gd-grid-scout"><b>BOARD TRACKER</b><div class="gd-grid-pips" aria-hidden="true">'+cells.map(function(c,i){return '<span class="'+(c.correct===true?'hit':c.correct===false?'miss':g.activeIndex===i?'current':'')+'">'+(c.correct===true?'✓':c.correct===false?'×':i+1)+'</span>';}).join('')+'</div><small>'+correct+' correct · '+wrong+' missed · '+(cells.length-correct-wrong)+' open</small></div>';
+}
+function gdDraftBoardHtml(s, slots) {
+  var filled=slots.filter(function(k){return !!s.slots[k];}).length;
+  return '<div class="gd-draft-board">'+gdGameProgressHtml('ROSTER CONSTRUCTION',filled,slots.length)+'<div class="gd-draft-pips">'+slots.map(function(k){return '<span class="'+(s.slots[k]?'filled':'')+'">'+esc(legendsSlotLabel(k))+'</span>';}).join('')+'</div></div>';
+}
+function gdIqCardHtml(s) {
+  return '<div class="gd-iq-report">'+gdGameProgressHtml('ASSESSMENT PROGRESS',s.index,s.queue.length)+'<small>Results sealed until the final question.</small></div>';
+}
 function renderGridBoard() {
   var g = state.grid;
   var html = '<div class="panel stadium-game broadcast-finish broadcast-finish--grid">' + modeToolbarHtml('grid', g.ranked) +
-    broadcastGridHudHtml(g, false) +
+    broadcastGridHudHtml(g, false) + gdGridScoutHtml(g) +
     '<div class="game-progress"><span style="width:' + Math.round(g.answeredCount / 9 * 100) + '%"></span></div>' +
     '<div class="grid-stage"><div class="grid-table">' +
     '<div class="grid-cell grid-corner" aria-hidden="true">' + icon('goalpost') + '</div>';
@@ -6630,7 +6596,7 @@ function renderCfbGridSetup() {
 function renderCfbGridBoard() {
   var g = state.cfbGrid;
   var html = '<div class="panel stadium-game broadcast-finish broadcast-finish--grid broadcast-finish--cfb">' + modeToolbarHtml('cfbGrid', g.ranked) +
-    broadcastGridHudHtml(g, true) +
+    broadcastGridHudHtml(g, true) + gdGridScoutHtml(g) +
     '<div class="game-progress"><span style="width:' + Math.round(g.answeredCount / 9 * 100) + '%"></span></div>' +
     '<div class="grid-stage"><div class="grid-table">' +
     '<div class="grid-cell grid-corner" aria-hidden="true">' + icon('goalpost') + '</div>';
@@ -6795,7 +6761,7 @@ function renderBlitzTimerPicker(listId) {
 }
 function renderBlitzPlaying() {
   var b = state.blitz, total = b.list.answers.length;
-  return '<div class="panel stadium-game classic-broadcast classic-broadcast--blitz">' + modeToolbarHtml('blitz', b.ranked) +
+  return '<div class="panel stadium-game classic-broadcast classic-broadcast--blitz">' + modeToolbarHtml('blitz', b.ranked) + gdGameProgressHtml('ANSWERS FOUND',b.matched.length,total) +
     '<div class="classic-broadcast-marquee"><span>NFL · LIGHTNING ROUND</span><strong>' + esc(b.list.title) + '</strong><em>' + esc(b.list.prompt) + '</em></div>' +
     '<div class="blitz-header"><div class="blitz-title">TIME REMAINING</div><div class="blitz-timer" id="blitz-timer-display">' + fmtTime(b.timeLeft) + '</div></div>' +
     '<div class="blitz-progress">' + b.matched.length + ' / ' + total + ' found</div>' +
@@ -6926,7 +6892,7 @@ function renderCfbBlitzTimerPicker(listId) {
 }
 function renderCfbBlitzPlaying() {
   var b = state.cfbBlitz, total = b.list.answers.length;
-  return '<div class="panel stadium-game classic-broadcast classic-broadcast--blitz classic-broadcast--cfb">' + modeToolbarHtml('cfbBlitz', b.ranked) +
+  return '<div class="panel stadium-game classic-broadcast classic-broadcast--blitz classic-broadcast--cfb">' + modeToolbarHtml('cfbBlitz', b.ranked) + gdGameProgressHtml('ANSWERS FOUND',b.matched.length,total) +
     '<div class="classic-broadcast-marquee"><span>CFB · LIGHTNING ROUND</span><strong>' + esc(b.list.title) + '</strong><em>' + esc(b.list.prompt) + '</em></div>' +
     '<div class="blitz-header"><div class="blitz-title">TIME REMAINING</div><div class="blitz-timer" id="cfb-blitz-timer-display">' + fmtTime(b.timeLeft) + '</div></div>' +
     '<div class="blitz-progress">' + b.matched.length + ' / ' + total + ' found</div>' +
@@ -7071,7 +7037,7 @@ function renderSpeedPlaying() {
   var s = state.speed, q = currentSpeedQuestion();
   var answered = s.answeredIndex !== null;
   var qPct = Math.max(0, Math.min(100, 100 * s.qTimeLeft / s.qLen));
-  return '<div class="panel stadium-game classic-broadcast classic-broadcast--speed">' + modeToolbarHtml('speed', s.ranked) +
+  return '<div class="panel stadium-game classic-broadcast classic-broadcast--speed">' + modeToolbarHtml('speed', s.ranked) + '<div class="gd-speed-status"><span>QUICK RELEASE</span><b>'+s.streak+' consecutive correct</b></div>' +
     '<div class="classic-broadcast-marquee"><span>NFL · LIVE CLOCK</span><strong>MAKE THE CALL</strong><em>Keep the streak alive</em></div>' +
     '<div class="speed-header"><div>Session: <span id="speed-session-timer">' + fmtTime(s.sessionTimeLeft) + '</span></div><div>Score: ' + s.score + '</div><div>Streak: ' + s.streak + '</div></div>' +
     '<div class="speed-qbar"><div class="speed-qbar-fill" id="speed-qbar-fill" style="width:' + qPct + '%"></div></div>' +
@@ -7529,7 +7495,7 @@ function renderCfbSpeedPlaying() {
   var s = state.cfbSpeed, q = currentCfbSpeedQuestion();
   var answered = s.answeredIndex !== null;
   var qPct = Math.max(0, Math.min(100, 100 * s.qTimeLeft / s.qLen));
-  return '<div class="panel stadium-game classic-broadcast classic-broadcast--speed classic-broadcast--cfb">' + modeToolbarHtml('cfbSpeed', s.ranked) +
+  return '<div class="panel stadium-game classic-broadcast classic-broadcast--speed classic-broadcast--cfb">' + modeToolbarHtml('cfbSpeed', s.ranked) + '<div class="gd-speed-status"><span>QUICK RELEASE</span><b>'+s.streak+' consecutive correct</b></div>' +
     '<div class="classic-broadcast-marquee"><span>CFB · LIVE CLOCK</span><strong>MAKE THE CALL</strong><em>Keep the streak alive</em></div>' +
     '<div class="speed-header"><div>Session: <span id="cfb-speed-session-timer">' + fmtTime(s.sessionTimeLeft) + '</span></div><div>Score: ' + s.score + '</div><div>Streak: ' + s.streak + '</div></div>' +
     '<div class="speed-qbar"><div class="speed-qbar-fill" id="cfb-speed-qbar-fill" style="width:' + qPct + '%"></div></div>' +
@@ -8398,7 +8364,7 @@ function renderIQSetup() {
 }
 function renderIQTest() {
   var s = state.iq, q = currentIQQuestion();
-  return '<div class="panel stadium-game broadcast-finish broadcast-finish--iq">' + modeToolbarHtml('iq', s.ranked) +
+  return '<div class="panel stadium-game broadcast-finish broadcast-finish--iq">' + modeToolbarHtml('iq', s.ranked) + gdIqCardHtml(s) +
     broadcastScorebugHtml([['QUESTION', (s.index + 1) + '/' + s.queue.length], ['CATEGORY', q.category], ['REPORT', 'SEALED']]) +
     '<div class="game-progress"><span style="width:' + Math.round(s.index / s.queue.length * 100) + '%"></span></div>' +
     '<section class="stadium-question-card"><span class="stadium-question-kicker">COMBINE QUESTION ' + (s.index + 1) + '</span><div class="quiz-question stadium-question">' + esc(q.question) + '</div></section>' +
@@ -8545,7 +8511,7 @@ function renderCfbIQSetup() {
 }
 function renderCfbIQTest() {
   var s = state.cfbIq, q = currentCfbIQQuestion();
-  return '<div class="panel stadium-game broadcast-finish broadcast-finish--iq broadcast-finish--cfb">' + modeToolbarHtml('cfbIq', s.ranked) +
+  return '<div class="panel stadium-game broadcast-finish broadcast-finish--iq broadcast-finish--cfb">' + modeToolbarHtml('cfbIq', s.ranked) + gdIqCardHtml(s) +
     broadcastScorebugHtml([['QUESTION', (s.index + 1) + '/' + s.queue.length], ['CATEGORY', q.category], ['REPORT', 'SEALED']]) +
     '<div class="game-progress"><span style="width:' + Math.round(s.index / s.queue.length * 100) + '%"></span></div>' +
     '<section class="stadium-question-card"><span class="stadium-question-kicker">COMBINE QUESTION ' + (s.index + 1) + '</span><div class="quiz-question stadium-question">' + esc(q.question) + '</div></section>' +
@@ -8791,7 +8757,7 @@ function renderLegendsSetup() {
 function legendsSlotLabel(slot) { return slot.replace(/\d/, function (d) { return ' ' + d; }); }
 function renderLegendsDraft() {
   var s = state.legends, entry = s.rolledEntry;
-  var html = '<div class="panel stadium-game broadcast-finish broadcast-finish--roster">' + modeToolbarHtml('legends', s.ranked) +
+  var html = '<div class="panel stadium-game broadcast-finish broadcast-finish--roster">' + modeToolbarHtml('legends', s.ranked) + gdDraftBoardHtml(s,LEGENDS_SLOTS) +
     broadcastScorebugHtml([['ON THE CLOCK', s.round + '/7'], ['ROSTER FILLED', (s.round - 1) + '/7'], ['REROLLS LEFT', (s.teamRerollUsed ? 0 : 1) + (s.yearRerollUsed ? 0 : 1)]]) +
     '<div class="game-progress"><span style="width:' + Math.round((s.round - 1) / 7 * 100) + '%"></span></div>' +
     (s.lastPick ? '<div class="draft-pick-toast">' + icon('check') + esc(s.lastPick) + '</div>' : '') +
@@ -9221,7 +9187,7 @@ function renderCfbLegendsSetup() {
 }
 function renderCfbLegendsDraft() {
   var s = state.cfbLegends, entry = s.rolledEntry;
-  var html = '<div class="panel stadium-game broadcast-finish broadcast-finish--roster broadcast-finish--cfb">' + modeToolbarHtml('cfbLegends', s.ranked) +
+  var html = '<div class="panel stadium-game broadcast-finish broadcast-finish--roster broadcast-finish--cfb">' + modeToolbarHtml('cfbLegends', s.ranked) + gdDraftBoardHtml(s,CFB_LEGENDS_SLOTS) +
     broadcastScorebugHtml([['ON THE CLOCK', s.round + '/8'], ['ROSTER FILLED', (s.round - 1) + '/8'], ['REROLLS LEFT', (s.teamRerollUsed ? 0 : 1) + (s.yearRerollUsed ? 0 : 1)]]) +
     '<div class="game-progress"><span style="width:' + Math.round((s.round - 1) / 8 * 100) + '%"></span></div>' +
     (s.lastPick ? '<div class="draft-pick-toast">' + icon('check') + esc(s.lastPick) + '</div>' : '') +
@@ -9725,6 +9691,15 @@ function h2hFinishRound() {
   h2hWatch(s.code);
   renderAll();
 }
+function gdCompetitiveRecordHtml(st) {
+  st=st||{};
+  var w=Math.max(0,Number(st.wins)||0), l=Math.max(0,Number(st.losses)||0), t=Math.max(0,Number(st.ties)||0), n=w+l+t;
+  return '<section class="gd-social-board"><span class="dashboard-eyebrow">YOUR HEAD-TO-HEAD RECORD</span><div class="gd-social-stats"><div><b>'+w+'</b><small>Wins</small></div><div><b>'+l+'</b><small>Losses</small></div><div><b>'+t+'</b><small>Ties</small></div><div><b>'+(n?Math.round(100*w/n)+'%':'—')+'</b><small>Win rate</small></div></div></section>';
+}
+function gdRankSnapshotHtml(rows, index, mode, signedIn) {
+  var mine=index>=0&&index<rows.length?rows[index]:null;
+  return '<section class="gd-social-board"><span class="dashboard-eyebrow">'+esc(mode.label)+' · CURRENT FILTER</span><div class="gd-social-stats"><div><b>'+(mine?'#'+(index+1):'—')+'</b><small>Your position</small></div><div><b>'+rows.length+'</b><small>Ranked entries</small></div><div><b>'+(mine?esc(mine[mode.sortKey] == null ? 0 : mine[mode.sortKey]):'—')+'</b><small>'+esc((mode.cols.find(function(c){return c[0]===mode.sortKey;})||[null,'Score'])[1])+'</small></div></div>'+(!mine?'<p class="gd-social-note">'+(signedIn?'No ranked entry in this filter yet.':'Choose a player name to see your position.')+'</p>':'')+'</section>';
+}
 function renderH2HMenu() {
   if (!state.name) {
     return '<div class="panel">' +
@@ -9739,6 +9714,7 @@ function renderH2HMenu() {
     '<div class="mode-toolbar"><button class="btn-tiny" data-go="home">' + icon('close') + ' Exit to Home</button></div>' +
     '<h2 class="panel-title">' + icon('versus') + ' Reads Arena</h2>' +
     '<p class="mode-desc">Ranked quick matches when you want smoke now. Private Head-to-Head when you know exactly who you want.</p>' +
+    gdCompetitiveRecordHtml(st) +
     arenaPanelHtml() +
     socialChallengeInboxHtml() +
     (state.h2h && state.h2h.intendedOpponent ? '<div class="h2h-target-friend">Challenge for <b>'+esc(state.h2h.intendedOpponent)+'</b>. Pick the mode, create the match, then send them the code.</div>' : '') +
@@ -11801,6 +11777,7 @@ function renderLeaderboard() {
     '<div class="chip-row leaderboard-range-row">' +
     LEADERBOARD_RANGES.map(function (r) { return '<button class="chip-toggle' + (state.leaderboardRange === r.id ? ' active' : '') + '" data-leaderboard-range="' + r.id + '">' + esc(r.label) + '</button>'; }).join('') +
     '</div>' +
+    gdRankSnapshotHtml(allRanked,myFullRank,mode,!!mySlug) +
     leaderboardTopOfWeekHtml(mode, rows);
   if (!rows.length) {
     html += '<p class="mode-desc">No scores yet for ' + esc(mode.label) + (state.leaderboardRange === 'all' ? '' : ' (' + esc(LEADERBOARD_RANGES.find(function (r) { return r.id === state.leaderboardRange; }).label) + ')') + '. Play a round to be the first on the board!</p>';
@@ -12695,7 +12672,7 @@ function renderFilmStudy() {
   }
   var q=s.questions[s.index],answered=s.answered!==null;
   return '<div class="panel">'+head+
-    filmMeter(s.index,s.questions.length,'Session progress')+
+    filmMeter(s.index,s.questions.length,'Session progress')+'<div class="gd-film-rep"><span>FILM SESSION</span><b>REP '+(s.index+1)+' OF '+s.questions.length+'</b><small>'+(answered?'Review the coaching feedback below.':'Study the question and make your read.')+'</small></div>'+
     '<div class="film-session-target"><span>'+filmFamilyMeta(s.targetFamily).icon+'</span><b>'+esc(filmFamilyMeta(s.targetFamily).label)+'</b><small>'+(s.type==='boss'?'Boss focus':'Adaptive focus')+'</small></div>'+
     '<span class="learn-pill">'+esc(q.category)+'</span><h2 class="quiz-question">'+esc(q.question)+'</h2>'+
     '<div class="quiz-options">'+q.options.map(function(opt,i){
@@ -14019,7 +13996,7 @@ function renderFriendsScreen() {
   var html = '<div class="panel">' +
     '<div class="mode-toolbar"><button class="btn-tiny" data-go="home">' + icon('close') + ' Exit to Home</button></div>' +
     '<h2 class="panel-title">' + icon('users') + ' Friends</h2>' +
-    '<p class="mode-desc">Add friends by their exact username, compare profiles, challenge them, and race for the weekly crown.</p>' +
+    '<section class="gd-social-board"><span class="dashboard-eyebrow">YOUR RIVALRY NETWORK</span><div class="gd-social-stats"><div><b>'+friends.length+'</b><small>Friends added</small></div></div><p class="gd-social-note">Add friends by exact username to compare profiles and send challenges.</p></section>' +
     socialChallengeInboxHtml() +
     friendRivalAlertHtml() +
     weeklyFriendStandingsHtml() +
@@ -14260,6 +14237,13 @@ function selectShareDesign(id) {
   var r = getRewards(); r.selectedShareDesignId = id; setRewards(r);
   renderShareDesignPicker();
   renderShareCard(shareCurrentFormat || 'square');
+  if(state.screen==='profile') document.querySelectorAll('.profile-share-design-card[data-share-design]').forEach(function(btn){
+    var active=btn.dataset.shareDesign===id;
+    btn.classList.toggle('selected',active);
+    btn.setAttribute('aria-pressed',String(active));
+    var status=btn.querySelector('.profile-cosmetic-unlock');
+    if(status)status.textContent=active?'Selected':'Tap to select';
+  });
 }
 
 /* ============================== achievement celebrations ============================== */
@@ -14375,6 +14359,7 @@ function renderProfile() {
       '</div>';
   }
 
+  html += gdCareerOverviewHtml(progression, earned, streak);
   html += careerLadderHtml();
   html += progressionRoadHtml();
   html += footballDNAHtml(false);
@@ -14386,7 +14371,7 @@ function renderProfile() {
   html += '<div class="profile-section-head"><div><span class="dashboard-eyebrow">TROPHY CASE</span><h3>Achievements</h3></div><span>' + earned.length + ' / ' + BADGES.length + ' unlocked</span></div>' +
     '<p class="mode-desc">Achievements are permanent. Tap any earned badge to equip it on your profile. New achievements award bonus XP once.</p>' +
     '<div class="profile-badges-grid profile-trophy-grid">' +
-    BADGES.map(function (b) {
+    BADGES.slice().sort(function(a,b){return Number(earned.some(function(e){return e.id===b.id;}))-Number(earned.some(function(e){return e.id===a.id;}));}).map(function (b) {
       var got = earned.some(function (e) { return e.id === b.id; });
       var active = selected && selected.id === b.id;
       return '<button class="profile-badge' + (got ? ' earned' : '') + (active ? ' selected' : '') + '"' +
@@ -14408,7 +14393,7 @@ function renderProfile() {
         (unlocked ? ' data-profile-cosmetic="' + esc(c.id) + '"' : ' disabled') + '>' +
         '<span class="profile-cosmetic-preview profile-cosmetic-preview-' + esc(c.id) + '">' + favoriteTeamBadgeHtml() + '</span>' +
         '<b>' + esc(c.title) + '</b><small>' + esc(c.desc) + '</small>' +
-        '<span class="profile-cosmetic-unlock">' + (unlocked ? (active ? 'Equipped' : 'Tap to equip') : c.minXp + ' career XP') + '</span>' +
+        '<span class="profile-cosmetic-unlock">' + esc(gdRewardStatus(progression.careerXp,c.minXp,active,'Equipped','Tap to equip')) + '</span>' +
         '</button>';
     }).join('') +
     '</div>' +
@@ -14421,7 +14406,7 @@ function renderProfile() {
         (unlocked ? ' data-share-design="' + esc(d.id) + '"' : ' disabled') + '>' +
         '<span class="profile-share-design-preview"><span>READS</span><b>' + esc(d.title) + '</b></span>' +
         '<strong>' + esc(d.title) + '</strong><small>' + esc(d.desc) + '</small>' +
-        '<span class="profile-cosmetic-unlock">' + (unlocked ? (active ? 'Selected' : 'Tap to select') : d.minXp + ' career XP') + '</span>' +
+        '<span class="profile-cosmetic-unlock">' + esc(gdRewardStatus(progression.careerXp,d.minXp,active,'Selected','Tap to select')) + '</span>' +
         '</button>';
     }).join('') +
     '</div>' +
@@ -14497,6 +14482,7 @@ function closeRatingModal() {
 function renderAll() {
   var app = document.getElementById('app');
   if (!app) return;
+  var formatHubSearchWasFocused = !!(document.activeElement && document.activeElement.id==='format-hub-search');
   var html = nameBarHtml();
   html += appBackBarHtml();
   if (state.screen === 'home') html += renderHome();
@@ -14564,7 +14550,7 @@ function renderAll() {
   // (see the 'input' listener above) — without this, the innerHTML replace
   // would steal focus after the very first character typed.
   var formatHubSearchInput = document.getElementById('format-hub-search');
-  if (formatHubSearchInput && formatHubState.query) { formatHubSearchInput.focus(); formatHubSearchInput.setSelectionRange(formatHubSearchInput.value.length, formatHubSearchInput.value.length); specificFocusHandled = true; }
+  if (formatHubSearchInput && (formatHubState.query || formatHubSearchWasFocused)) { formatHubSearchInput.focus(); formatHubSearchInput.setSelectionRange(formatHubSearchInput.value.length, formatHubSearchInput.value.length); specificFocusHandled = true; }
   var filmSearchInput = document.getElementById('film-search-input');
   if (filmSearchInput && state.learn.filmFilter) { filmSearchInput.focus(); filmSearchInput.setSelectionRange(filmSearchInput.value.length, filmSearchInput.value.length); specificFocusHandled = true; }
   var learnFilterInput = document.getElementById('learn-filter-input');
@@ -14584,7 +14570,8 @@ function renderAll() {
   }
   lastFocusedScreen = state.screen;
 
-  var navScreenMatch = function (btn) { btn.classList.toggle('active', btn.dataset.go === state.screen); };
+  var navScreenMatch = function (btn) { btn.classList.toggle('active', btn.dataset.go === state.screen && (state.screen!=='home'||gameDayView==='play')); };
+  document.querySelectorAll('#top-nav [data-gameday-view], #bottom-nav [data-gameday-view]').forEach(function(btn){btn.classList.toggle('active',state.screen==='home'&&gameDayView===btn.dataset.gamedayView);});
   document.querySelectorAll('#top-nav [data-go], #bottom-nav [data-go]').forEach(navScreenMatch);
   var currentLeague = LEAGUE_MODES.nfl.some(function (m) { return m.id === state.screen; }) ? 'nfl'
     : LEAGUE_MODES.cfb.some(function (m) { return m.id === state.screen; }) ? 'cfb' : null;
@@ -15004,7 +14991,7 @@ document.addEventListener('click', function (e) {
   if (t.dataset.appBack !== undefined) { appNavigateBack(); return; }
   if (t.dataset.leagueToggle !== undefined) { toggleModeSheet(t.dataset.leagueToggle); return; }
   if (t.id === 'mode-sheet-close' || t.id === 'mode-sheet-backdrop') { closeModeSheet(); return; }
-  if (t.dataset.go !== undefined) { closeModeSheet(); goToMode(t.dataset.go); return; }
+  if (t.dataset.go !== undefined) { if(t.dataset.go==='home')gameDayView='play'; closeModeSheet(); goToMode(t.dataset.go); return; }
 
   if (t.dataset.introBegin !== undefined) { beginIntroQuestions(); return; }
   if (t.dataset.introAnswer !== undefined) { answerIntroQuestion(parseInt(t.dataset.introAnswer, 10)); return; }

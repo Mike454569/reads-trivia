@@ -147,11 +147,12 @@ function startEndlessMode(){
   ENDLESS={active:true,screen:'question',score:0,lives:3,streak:0,bestStreak:0,index:0,answered:null,current:null,visible:[],league:'nfl',multiplier:1,correct:0,total:0,history:[],isNewBest:false,lastEvent:null,currentEvent:null,runSeed:hashStr((state.name||'guest')+'|'+Date.now())};
   state.screen='endless';lsSet('nflTriviaLastMode','endless');
   if(window.__fbSync&&window.__fbSync.logPlay)window.__fbSync.logPlay('endless');
-  endlessPickQuestion();renderAll();
+  endlessPickQuestion();renderAll();window.scrollTo(0,0);
 }
 function answerEndless(i){
   if(!ENDLESS.active||ENDLESS.screen!=='question'||ENDLESS.answered!==null||!ENDLESS.current)return;
   var q=ENDLESS.current, mech=endlessMechanic(), good=i===q.correctIndex;
+  ENDLESS.lastScoreBefore=ENDLESS.score;
   ENDLESS.answered=i;ENDLESS.total++;
   if(typeof recordKnowledgeAnswer==='function')recordKnowledgeAnswer(ENDLESS.league,q.category||'General',good);
   var event=endlessSpecialEvent(), eventMult=event?event.scoreMult:1, restored=false;
@@ -176,7 +177,7 @@ function nextEndless(){
   if(ENDLESS.lives<=0){finishEndless();return;}
   ENDLESS.index++;ENDLESS.lastEvent=null;ENDLESS.currentEvent=null;
   if(!endlessPickQuestion()){finishEndless();return;}
-  renderAll();
+  renderAll();window.scrollTo(0,0);
 }
 function endlessBestKey(){return 'readsEndlessBest__'+slugify(state.name||'guest');}
 
@@ -202,24 +203,40 @@ function finishEndless(){
   lsSet('nflTriviaStats',state.stats);
   if(ENDLESS.total)updateRatingDrift(pct);
   pushLeaderboard('endless',{bestScore:st.bestScore,bestStreak:st.bestStreak,bestQuestions:st.bestQuestions,runs:st.runs,lastPct:pct,lastScore:ENDLESS.score,lastQuestions:ENDLESS.total,lastStreak:ENDLESS.bestStreak});
-  playSound('complete');renderAll();
+  playSound('complete');renderAll();window.scrollTo(0,0);
 }
 function endlessHomeCardHtml(){
   var best=lsGet(endlessBestKey(),null);
-  return '<button class="discover-card endless-home-card" data-endless-start><span class="discover-card-icon">'+icon('zap')+'</span><span><b>Endless Reads</b><small>NFL + College. Rules change every three questions. Difficulty climbs until your lives are gone.</small>'+(best?'<em>Best: '+Number(best.score||0).toLocaleString()+' pts · '+(best.questions||0)+' questions</em>':'<em>Start with 3 lives.</em>')+'</span>'+icon('arrowRight')+'</button>';
+  return '<button class="gd-endless-feature" data-endless-start><span class="gd-endless-copy"><small>FLAGSHIP MODE · NFL + CFB</small><strong>Endless Reads</strong><span>Three lives. New rules every three questions.</span><em>'+(best?'Personal best: '+Number(best.score||0).toLocaleString()+' pts':'Set your first personal best')+'</em><span class="gd-endless-cta">Start run '+icon('arrowRight')+'</span></span><svg class="gd-endless-field" viewBox="0 0 112 132" aria-hidden="true"><rect x="5" y="5" width="102" height="122" rx="8" fill="#214d38" stroke="#8ab39c"/><path d="M5 23h102M5 45h102M5 66h102M5 88h102M5 109h102M56 23v86" stroke="#b8d6bd" opacity=".45" stroke-dasharray="5 3"/><path d="M28 100V76L82 53V29M72 39l10-10 10 10" fill="none" stroke="#f4d276" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="28" cy="100" r="6" fill="#f4d276"/><text x="56" y="17" fill="#eaf2e8" font-size="8" font-weight="bold" text-anchor="middle">READS</text></svg></button>';
+}
+function endlessGameDayLivesHtml(){
+  var lives=Math.max(0,Math.min(3,ENDLESS.lives));
+  return '<span class="gd-lives" role="img" aria-label="'+lives+' of 3 lives left">'+Array.from({length:3},function(_,i){return '<span class="gd-life '+(i<lives?'alive':'lost')+'" aria-hidden="true">'+icon('football')+'</span>';}).join('')+'</span>';
+}
+function endlessGameDayRecapHtml(){
+  var groups={};ENDLESS.history.forEach(function(h){var key=h.key.split(':')[0];if(!groups[key])groups[key]={correct:0,total:0};groups[key].total++;if(h.good)groups[key].correct++;});
+  return '<section class="gd-run-recap"><h3>By league</h3>'+Object.keys(groups).map(function(key){var g=groups[key],pct=Math.round(100*g.correct/g.total);return '<div class="gd-recap-row"><span>'+esc(key==='cfb'?'College football':'NFL')+'</span><b>'+g.correct+' / '+g.total+'</b><span class="gd-track"><i style="width:'+pct+'%"></i></span></div>';}).join('')+'</section>';
+}
+function endlessMilestoneHtml(){
+  var goal=(Math.floor(ENDLESS.correct/10)+1)*10;
+  return '<div class="gd-milestone"><div><span>ROAD TO '+goal+' CORRECT</span><b>'+ENDLESS.correct+' / '+goal+'</b></div><div class="gd-milestone-track" role="progressbar" aria-label="Next correct-answer milestone" aria-valuemin="0" aria-valuemax="10" aria-valuenow="'+(ENDLESS.correct%10)+'"><i style="width:'+((ENDLESS.correct%10)*10)+'%"></i></div></div>';
+}
+function endlessPlayCallHtml(q){
+  var good=ENDLESS.answered===q.correctIndex,delta=ENDLESS.score-ENDLESS.lastScoreBefore;
+  return broadcastCallHtml(good,good?(ENDLESS.correct%10===0?'MILESTONE REACHED':ENDLESS.streak>=5?'ON FIRE':'GOOD CALL'):(ENDLESS.lives<=0?'FINAL WHISTLE':'NO GOOD'))+'<div class="gd-play-delta">'+(good?'+'+Math.max(0,delta||0).toLocaleString()+' POINTS':Math.max(0,ENDLESS.lives)+' LIVES REMAINING')+'</div>';
 }
 function renderEndlessScreen(){
   if(ENDLESS.screen==='summary'){
     var pct=ENDLESS.total?Math.round(100*ENDLESS.correct/ENDLESS.total):0;
-    return '<div class="panel endless-panel">'+modeToolbarHtml('endless',true)+(ENDLESS.isNewBest?'<div class="endless-record-burst"><span>NEW PERSONAL BEST</span><b>'+ENDLESS.score.toLocaleString()+' PTS</b></div>':'')+broadcastResultHtml('ENDLESS RUN OVER',ENDLESS.score.toLocaleString()+' PTS',ENDLESS.correct+'/'+ENDLESS.total+' correct · '+pct+'% · best streak '+ENDLESS.bestStreak,pct>=70)+'<div class="endless-summary-grid"><div><b>'+ENDLESS.total+'</b><span>Questions</span></div><div><b>'+ENDLESS.bestStreak+'</b><span>Best Streak</span></div><div><b>'+ENDLESS.score.toLocaleString()+'</b><span>Score</span></div><div><b>'+state.stats.endless.bestScore.toLocaleString()+'</b><span>All-Time Best</span></div></div>'+endlessEventSummaryHtml()+'<div class="btn-row"><button class="btn-primary" data-endless-start>Run It Back</button><button class="btn-secondary" data-go="leaderboard">Leaderboard</button><button class="btn-secondary" data-go="home">Home</button></div></div>';
+    return '<div class="panel endless-panel">'+modeToolbarHtml('endless',true)+(ENDLESS.isNewBest?'<div class="endless-record-burst"><span>NEW PERSONAL BEST</span><b>'+ENDLESS.score.toLocaleString()+' PTS</b></div>':'')+broadcastResultHtml('ENDLESS RUN OVER',ENDLESS.score.toLocaleString()+' PTS',ENDLESS.correct+'/'+ENDLESS.total+' correct · '+pct+'% · best streak '+ENDLESS.bestStreak,pct>=70)+'<div class="endless-summary-grid"><div><b>'+ENDLESS.total+'</b><span>Questions</span></div><div><b>'+ENDLESS.bestStreak+'</b><span>Best Streak</span></div><div><b>'+ENDLESS.score.toLocaleString()+'</b><span>Score</span></div><div><b>'+state.stats.endless.bestScore.toLocaleString()+'</b><span>All-Time Best</span></div></div>'+endlessEventSummaryHtml()+endlessGameDayRecapHtml()+'<div class="btn-row"><button class="btn-primary" data-endless-start>Run It Back</button><button class="btn-secondary" data-go="leaderboard">Leaderboard</button><button class="btn-secondary" data-go="home">Home</button></div></div>';
   }
   var q=ENDLESS.current;if(!q)return '<div class="panel">Building your run…</div>';
   var mech=endlessMechanic(),answered=ENDLESS.answered!==null;
   return '<div class="panel endless-panel">'+modeToolbarHtml('endless',true)+
-    '<div class="endless-scorebar"><span class="endless-stat-pill">❤️ <b>'+Math.max(0,ENDLESS.lives)+'</b><small>LIVES</small></span><span class="endless-stat-pill">🔥 <b>'+ENDLESS.streak+'</b><small>STREAK</small></span><span class="endless-stat-pill">×<b>'+ENDLESS.multiplier+'</b><small>MULTI</small></span><strong>'+ENDLESS.score.toLocaleString()+' <small>PTS</small></strong></div>'+endlessEventHtml()+endlessRunStatusHtml()+
+    '<div class="endless-scorebar gd-endless-scorebar"><span class="endless-stat-pill">'+endlessGameDayLivesHtml()+'<small>LIVES</small></span><span class="endless-stat-pill">🔥 <b>'+ENDLESS.streak+'</b><small>STREAK</small></span><span class="endless-stat-pill">×<b>'+ENDLESS.multiplier+'</b><small>MULTI</small></span><strong>'+ENDLESS.score.toLocaleString()+' <small>PTS</small></strong></div>'+endlessEventHtml()+endlessRunStatusHtml()+endlessMilestoneHtml()+
     '<div class="endless-rule"><span>'+esc(mech.label)+'</span><b>'+esc(mech.desc)+'</b><em>RULE '+(Math.floor(ENDLESS.index/3)%ENDLESS_MECHANICS.length+1)+' / '+ENDLESS_MECHANICS.length+'</em></div>'+
     '<div class="quiz-progress">QUESTION '+(ENDLESS.index+1)+' · '+ENDLESS.league.toUpperCase()+' · '+esc(q.category)+' · '+esc(q.difficulty)+'</div>'+
     '<section class="stadium-question-card"><div class="quiz-question stadium-question">'+esc(q.question)+'</div></section>'+
     '<div class="quiz-options">'+ENDLESS.visible.map(function(i){var cls='quiz-option';if(answered){if(i===q.correctIndex)cls+=' correct';else if(i===ENDLESS.answered)cls+=' wrong';}return '<button class="'+cls+'" '+(answered?'disabled':'data-endless-answer="'+i+'"')+'><span class="broadcast-option-letter">'+String.fromCharCode(65+i)+'</span><span>'+esc(q.options[i])+'</span></button>';}).join('')+'</div>'+
-    (answered?'<div class="quiz-feedback endless-answer-feedback">'+(ENDLESS.answered===q.correctIndex?'<span class="feedback-good">'+icon('check')+' Correct.</span>':'<span class="feedback-bad">'+icon('xMark')+' '+(ENDLESS.lives<=0?'Run over.':Math.max(0,ENDLESS.lives)+' lives left.')+'</span>')+(ENDLESS.lastEvent&&ENDLESS.lastEvent.good&&ENDLESS.lastEvent.scoreMult>1?' <strong>×'+ENDLESS.lastEvent.scoreMult+' event bonus.</strong>':'')+(ENDLESS.lastEvent&&ENDLESS.lastEvent.restored?' <strong>Life restored.</strong>':'')+(q.notes?' '+esc(q.notes):'')+'</div><button class="btn-primary" data-endless-next>'+(ENDLESS.lives<=0?'See Run Results':'Keep Going')+'</button>':'')+'</div>';
+    (answered?endlessPlayCallHtml(q)+'<div role="status" class="quiz-feedback endless-answer-feedback gd-answer-'+(ENDLESS.answered===q.correctIndex?'good':'bad')+'">'+(ENDLESS.answered===q.correctIndex?'<span class="feedback-good">'+icon('check')+' Correct.</span>':'<span class="feedback-bad">'+icon('xMark')+' '+(ENDLESS.lives<=0?'Run over.':Math.max(0,ENDLESS.lives)+' lives left.')+'</span>')+(ENDLESS.lastEvent&&ENDLESS.lastEvent.good&&ENDLESS.lastEvent.scoreMult>1?' <strong>×'+ENDLESS.lastEvent.scoreMult+' event bonus.</strong>':'')+(ENDLESS.lastEvent&&ENDLESS.lastEvent.restored?' <strong>Life restored.</strong>':'')+(q.notes?' '+esc(q.notes):'')+'</div><button class="btn-primary" data-endless-next>'+(ENDLESS.lives<=0?'See Run Results':'Keep Going')+'</button>':'')+'</div>';
 }
