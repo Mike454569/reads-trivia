@@ -1,127 +1,71 @@
-name: Deploy gateway to Fly
-# Final deploy nudge after Creator prompt/catalog sync.
+name: Deploy gateway to Fly (manual guarded release)
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'gateway/**'
-      - 'tools/**'
-      - '.github/workflows/deploy-gateway.yml'
   workflow_dispatch:
+    inputs:
+      image:
+        description: "Existing immutable registry image digest; blank = inventory only"
+        required: false
+        type: string
+        default: ""
+      approval:
+        description: "For image update only: I APPROVE EXISTING MACHINE UPDATE"
+        required: false
+        type: string
+        default: ""
+permissions:
+  contents: read
 concurrency:
   group: deploy-reads-gateway
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
-  deploy:
+  preflight:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      APP: reads-football-gateway
+      MACHINE: "683e12ef366348"
+      VOLUME: vol_r7ygxo6owqg5ke9r
     steps:
-      - uses: actions/checkout@v4
       - uses: superfly/flyctl-actions/setup-flyctl@master
-
-      - name: Reattach gateway to known-good Engine volume
+      - name: Confirm existing production topology
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
         run: |
           set -euo pipefail
-          APP="reads-football-gateway"
-          REGION="iad"
-          GOOD_VOLUME="vol_r7ygxo6owqg5ke9r"
-
-          MACHINES_JSON=$(flyctl machines list -a "$APP" --json)
-          ATTACHED=$(printf '%s' "$MACHINES_JSON" | python3 -c "import json,sys; v='$GOOD_VOLUME'; rows=json.load(sys.stdin); print(' '.join(str(r.get('id') or r.get('ID')) for r in rows if any((m.get('volume') or m.get('volume_id'))==v for m in (r.get('config') or {}).get('mounts',[]))))")
-
-          if [ -z "$ATTACHED" ]; then
-            TEMPLATE=$(printf '%s' "$MACHINES_JSON" | python3 -c "import json,sys; rows=json.load(sys.stdin); ids=[str(r.get('id') or r.get('ID')) for r in rows if not str(r.get('name','')).startswith('ci-') and (r.get('id') or r.get('ID'))]; print(ids[0] if ids else '')")
-            if [ -z "$TEMPLATE" ]; then
-              echo "No template machine exists to clone." >&2
-              exit 1
-            fi
-            echo "Cloning machine $TEMPLATE onto known-good Engine volume $GOOD_VOLUME"
-            flyctl machine clone "$TEMPLATE" -a "$APP" --region "$REGION" --attach-volume "$GOOD_VOLUME:/data"
-            MACHINES_JSON=$(flyctl machines list -a "$APP" --json)
-            ATTACHED=$(printf '%s' "$MACHINES_JSON" | python3 -c "import json,sys; v='$GOOD_VOLUME'; rows=json.load(sys.stdin); print(' '.join(str(r.get('id') or r.get('ID')) for r in rows if any((m.get('volume') or m.get('volume_id'))==v for m in (r.get('config') or {}).get('mounts',[]))))")
-          fi
-
-          if [ -z "$ATTACHED" ]; then
-            echo "Failed to attach a machine to known-good Engine volume $GOOD_VOLUME" >&2
-            exit 1
-          fi
-
-          echo "Known-good Engine volume attached to: $ATTACHED"
-          KEEP=$(printf '%s' "$ATTACHED" | awk '{print $1}')
-          ALL_PROD=$(flyctl machines list -a "$APP" --json | python3 -c "import json,sys; rows=json.load(sys.stdin); print(' '.join(str(r.get('id') or r.get('ID')) for r in rows if not str(r.get('name','')).startswith('ci-') and (r.get('id') or r.get('ID'))))")
-          for id in $ALL_PROD; do
-            if [ "$id" != "$KEEP" ]; then
-              echo "Destroying blank/duplicate production machine $id"
-              flyctl machine destroy "$id" -a "$APP" --force
-            fi
-          done
-
-          DB_SIZE=$(flyctl ssh console -a "$APP" --machine "$KEEP" -C 'sh -lc "stat -c %s /data/engine/reads_football_v4.0.sqlite 2>/dev/null || echo 0"' | tail -n 1 | tr -dc '0-9')
-          echo "Verified production Engine DB bytes: $DB_SIZE"
-          if [ "${DB_SIZE:-0}" -lt 104857600 ]; then
-            echo "Known-good volume did not expose the populated Reads DB; refusing deploy." >&2
-            exit 1
-          fi
-
-      - name: Deploy Reads gateway
-        run: flyctl deploy . --config gateway/fly.toml --remote-only
+          flyctl machines list -a "$APP" --json > "$RUNNER_TEMP/machines.json"
+          python3 - <<'PY'
+          import json, os
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "machines.json")) as f:
+              rows = json.load(f)
+          rows = [r for r in rows if r.get("state") != "destroyed"]
+          assert len(rows) == 1, "Unexpected machine inventory; stop without changes"
+          m = rows[0]
+          assert m["id"] == os.environ["MACHINE"], "Unexpected machine ID"
+          assert m["state"] == "started", "Machine not already running"
+          mounts = m["config"].get("mounts", [])
+          assert len(mounts) == 1, "Unexpected mount count"
+          assert mounts[0].get("volume") == os.environ["VOLUME"], "Unexpected volume"
+          assert mounts[0].get("path") == "/data", "Unexpected mount path"
+          print("Existing machine and data volume verified")
+          PY
+      - name: Optional existing-machine image update
+        if: inputs.image != ''
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-      - name: Repair live capability catalog drift
-        run: |
-          # Catalog repair is maintenance, not the deployment health gate.
-          # Retry because a freshly replaced Fly Machine can be running before
-          # SSH is ready; if SSH stays unavailable, live /health + /ready below
-          # remains the authoritative deployment gate.
-          repaired=0
-          for attempt in {1..6}; do
-            if flyctl ssh console -a reads-football-gateway -C "python3 -c \"import sys; sys.path.insert(0,'/app'); from tools.data_refresh.repair_capability_catalog_drift import repair_missing_catalog_rows; print(repair_missing_catalog_rows())\""; then
-              repaired=1
-              break
-            fi
-            echo "Catalog repair SSH not ready (attempt $attempt/6)"
-            sleep 10
-          done
-          if [ "$repaired" != "1" ]; then
-            echo "::warning::Catalog repair could not run over SSH; continuing to authoritative live health/readiness verification."
-          fi
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-      - name: Verify live gateway and customer game routes
+          IMAGE: ${{ inputs.image }}
+          APPROVAL: ${{ inputs.approval }}
         run: |
           set -euo pipefail
-          base="https://reads-football-gateway.fly.dev"
-
-          healthy=0
-          for attempt in {1..12}; do
-            health=$(curl -fsS --max-time 10 "$base/v1/health" || true)
-            ready=$(curl -fsS --max-time 10 "$base/v1/ready" || true)
-            if echo "$health" | grep -q '"status"' && echo "$ready" | grep -q '"status"'; then
-              healthy=1
-              break
-            fi
-            sleep 5
-          done
-          if [ "$healthy" != "1" ]; then
-            echo "Gateway did not become healthy after deployment." >&2
-            exit 1
-          fi
-
-          smoke() {
-            name="$1"; url="$2"
-            start=$(date +%s%3N)
-            code=$(curl -sS -o "/tmp/$name.json" -w "%{http_code}" --max-time 10 "$url" || true)
-            end=$(date +%s%3N)
-            ms=$((end-start))
-            echo "POST-DEPLOY SMOKE $name status=$code ms=$ms"
-            head -c 1200 "/tmp/$name.json" 2>/dev/null || true
-            echo
-            test "$code" = "200"
-            test "$ms" -lt 10000
-          }
-
-          smoke cfb_pickem "$base/v1/public/pickem/CFB?slate=FULL&client_id=deploysmoke"
-          smoke nfl_pickem "$base/v1/public/pickem/NFL?client_id=deploysmoke"
-          smoke mechanic "$base/v1/public/mechanics/round?mode=matching_nfl_draft"
-          echo "Gateway health + customer gameplay smoke checks passed."
+          test "$APPROVAL" = "I APPROVE EXISTING MACHINE UPDATE"
+          [[ "$IMAGE" =~ ^registry\.fly\.io/reads-football-gateway@sha256:[0-9a-f]{64}$ ]]
+          flyctl machine update "$MACHINE" -a "$APP" --image "$IMAGE" --yes --wait-timeout 300
+      - name: Verify same topology after update
+        if: inputs.image != ''
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          flyctl machines list -a "$APP" --json | python3 -c 'import json,os,sys; r=[m for m in json.load(sys.stdin) if m.get("state")!="destroyed"]; assert len(r)==1 and r[0]["id"]==os.environ["MACHINE"] and r[0]["state"]=="started"; a=r[0]["config"]["mounts"]; assert len(a)==1 and a[0]["volume"]==os.environ["VOLUME"] and a[0]["path"]=="/data"'
+          curl -fsS --max-time 15 "https://reads-football-gateway.fly.dev/v1/health" >/dev/null
+          curl -fsS --max-time 15 "https://reads-football-gateway.fly.dev/v1/ready" >/dev/null
