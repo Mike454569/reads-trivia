@@ -25,17 +25,18 @@ jobs:
     env:
       APP: reads-football-gateway
       MACHINE: "683e12ef366348"
-      VOLUME: vol_r7ygxo6owqg5ke9r
+      VOLUME: vol_4ql87l38xnj871gr
     steps:
       - uses: superfly/flyctl-actions/setup-flyctl@master
       - name: Read-only database file diagnostic
-        if: inputs.image == ''
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
         run: |
           set -euo pipefail
           flyctl machines list -a "$APP" --json | python3 -c 'import json,os,sys; r=[m for m in json.load(sys.stdin) if m.get("state")!="destroyed"]; assert len(r)==1 and r[0]["id"]==os.environ["MACHINE"] and r[0]["state"]=="started"; print("Existing running machine confirmed")'
           flyctl ssh console -a "$APP" --machine "$MACHINE" -C 'stat -c %s /data/engine/reads_football_v4.0.sqlite'
+          flyctl ssh console -a "$APP" --machine "$MACHINE" -C 'df -Pk /data'
+          flyctl ssh console -a "$APP" --machine "$MACHINE" -C "python3 -c \"import sqlite3; c=sqlite3.connect('file:/data/engine/reads_football_v4.0.sqlite?mode=ro',uri=True); print('SQLite schema objects:',c.execute('SELECT count(*) FROM sqlite_master').fetchone()[0]); c.close()\""
       - name: Confirm existing production topology
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
@@ -58,6 +59,7 @@ jobs:
           print("Expected volume:", os.environ["VOLUME"], flush=True)
           assert mount.get("volume") == os.environ["VOLUME"], "Unexpected volume"
           assert mounts[0].get("path") == "/data", "Unexpected mount path"
+          assert mount.get("name") == "reads_engine_data", "Unexpected volume name"
           print("Existing machine and data volume verified")
           PY
       - name: Optional existing-machine image update
@@ -70,7 +72,8 @@ jobs:
           set -euo pipefail
           test "$APPROVAL" = "I APPROVE EXISTING MACHINE UPDATE"
           [[ "$IMAGE" =~ ^registry\.fly\.io/reads-football-gateway@sha256:[0-9a-f]{64}$ ]]
-          flyctl machine update "$MACHINE" -a "$APP" --image "$IMAGE" --yes --wait-timeout 300
+          echo 'Image updates temporarily locked until storage headroom and release image are independently verified.' >&2
+          exit 1
       - name: Verify same topology after update
         if: inputs.image != ''
         env:
