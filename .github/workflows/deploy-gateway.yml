@@ -28,6 +28,14 @@ jobs:
       VOLUME: vol_r7ygxo6owqg5ke9r
     steps:
       - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Read-only database file diagnostic
+        if: inputs.image == ''
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          flyctl machines list -a "$APP" --json | python3 -c 'import json,os,sys; r=[m for m in json.load(sys.stdin) if m.get("state")!="destroyed"]; assert len(r)==1 and r[0]["id"]==os.environ["MACHINE"] and r[0]["state"]=="started"; print("Existing running machine confirmed")'
+          flyctl ssh console -a "$APP" --machine "$MACHINE" -C 'stat -c %s /data/engine/reads_football_v4.0.sqlite'
       - name: Confirm existing production topology
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
@@ -45,7 +53,10 @@ jobs:
           assert m["state"] == "started", "Machine not already running"
           mounts = m["config"].get("mounts", [])
           assert len(mounts) == 1, "Unexpected mount count"
-          assert mounts[0].get("volume") == os.environ["VOLUME"], "Unexpected volume"
+          mount = mounts[0]
+          print("Attached mount metadata:", json.dumps({k: mount.get(k) for k in ("volume", "volume_id", "path", "destination", "name") if k in mount}), flush=True)
+          print("Expected volume:", os.environ["VOLUME"], flush=True)
+          assert mount.get("volume") == os.environ["VOLUME"], "Unexpected volume"
           assert mounts[0].get("path") == "/data", "Unexpected mount path"
           print("Existing machine and data volume verified")
           PY
